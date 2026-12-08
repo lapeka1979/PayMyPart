@@ -51,6 +51,13 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextOverflow
+import de.paymypart.app.data.SavedBill
+import de.paymypart.app.logic.Money
+import de.paymypart.app.logic.SplitCalculator
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
@@ -122,6 +129,11 @@ fun StartScreen(state: UiState, vm: MainViewModel) {
 
             if (state.scanError != null) Banner(Tone.BAD, state.scanError, Icons.Rounded.ErrorOutline)
 
+            if (state.bills.isNotEmpty()) {
+                SectionLabel("Gespeicherte Rechnungen")
+                state.bills.forEach { b -> BillRow(b) { vm.openBill(b) } }
+            }
+
             AppCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Lightbulb, null, tint = MaterialTheme.colorScheme.secondary)
@@ -149,6 +161,35 @@ private fun ActionTile(title: String, text: String, icon: ImageVector, modifier:
         }
     }
 }
+
+@Composable
+private fun BillRow(b: SavedBill, onClick: () -> Unit) {
+    val res = SplitCalculator.calculate(b.persons, b.receipt)
+    val debtors = res.persons.filter { it.person.id != b.payerId && it.totalCents > 0 }
+    val open = debtors.filter { it.person.id !in b.paid }
+    Surface(onClick = onClick, shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(b.receipt.merchant.ifBlank { "Rechnung" }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(dateFormat.format(Date(b.createdAt)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(10.dp))
+                    AvatarStack(b.persons, 20.dp)
+                }
+            }
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(Money.format(res.grandTotalCents, currency = b.currency), style = MaterialTheme.typography.titleMedium)
+                when {
+                    b.payerId == null -> Pill("Zahler fehlt", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
+                    open.isEmpty() -> Pill("Alles bezahlt", Status.ok.container, Status.ok.content)
+                    else -> Pill("${open.size} offen · ${Money.format(open.sumOf { it.totalCents }, currency = b.currency)}", Status.warn.container, Status.warn.content)
+                }
+            }
+        }
+    }
+}
+
+private val dateFormat = SimpleDateFormat("dd.MM.yyyy", Locale.GERMANY)
 
 @Composable
 private fun Tip(text: String) {

@@ -6,17 +6,19 @@ object Money {
     /** Währung des aktuellen Bons (ISO-Code). Wird beim Einlesen gesetzt. */
     var currency: String = "EUR"
 
-    val symbol get() = when (currency) {
-        "EUR" -> "€"; "PLN" -> "zł"; "TRY" -> "₺"; "USD" -> "$"; "GBP" -> "£"; "CZK" -> "Kč"; else -> currency
+    val symbol get() = symbolOf(currency)
+
+    fun symbolOf(code: String) = when (code) {
+        "EUR" -> "€"; "PLN" -> "zł"; "TRY" -> "₺"; "USD" -> "$"; "GBP" -> "£"; "CZK" -> "Kč"; else -> code
     }
 
     /** 1290 -> "12,90 €" */
-    fun format(cents: Long, withSymbol: Boolean = true): String {
+    fun format(cents: Long, withSymbol: Boolean = true, currency: String? = null): String {
         val sign = if (cents < 0) "−" else ""
         val a = abs(cents)
         val euros = (a / 100).toString().reversed().chunked(3).joinToString(".").reversed()
         val s = "$sign$euros,${(a % 100).toString().padStart(2, '0')}"
-        return if (withSymbol) "$s $symbol" else s
+        return if (withSymbol) "$s ${currency?.let { symbolOf(it) } ?: symbol}" else s
     }
 
     /** "12,90", "12.90", "1.234,50", "-3,5", "7" -> Cent. Null, wenn keine Zahl. */

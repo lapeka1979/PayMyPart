@@ -5,6 +5,8 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import de.paymypart.app.data.BillStore
+import de.paymypart.app.data.SavedBill
 import de.paymypart.app.logic.Fees
 import de.paymypart.app.logic.Item
 import de.paymypart.app.logic.Money
@@ -36,6 +38,13 @@ data class UiState(
     val payerId: Int? = null,
     /** Zuletzt benutzte Namen für schnelles Hinzufügen. */
     val recentNames: List<String> = emptyList(),
+    /** Gespeicherte Rechnungen, neueste zuerst. */
+    val bills: List<SavedBill> = emptyList(),
+    /** ID der aktuellen Rechnung, sobald sie gespeichert wurde. */
+    val billId: Long? = null,
+    val createdAt: Long = 0,
+    /** Personen, die ihren Anteil schon bezahlt haben. */
+    val paid: Set<Int> = emptySet(),
 ) {
     val result: SplitResult get() = SplitCalculator.calculate(persons, receipt)
     val openItems get() = receipt.items.count { it.shares.isEmpty() && it.priceCents != 0L }
@@ -43,11 +52,15 @@ data class UiState(
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("paymypart", Context.MODE_PRIVATE)
-    private val _state = MutableStateFlow(UiState(recentNames = loadRecent()))
+    private val store = BillStore(app)
+    private val _state = MutableStateFlow(UiState(recentNames = loadRecent(), bills = store.load()))
     val state: StateFlow<UiState> = _state
     private var nextId = 1L
 
-    fun go(screen: Screen) = _state.update { it.copy(screen = screen) }
+    fun go(screen: Screen) {
+        _state.update { it.copy(screen = screen) }
+        if (screen == Screen.RESULT) persist()
+    }
 
     fun back() = _state.update {
         val prev = when (it.screen) {
@@ -61,7 +74,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         it.copy(screen = prev)
     }
 
-    fun newBill() = _state.update { UiState(recentNames = it.recentNames, persons = it.persons.map { p -> p }, screen = Screen.START) }
+    fun newBill() = _state.update { UiState(recentNames = it.recentNames, persons = it.persons, bills = it.bills, screen = Screen.START) }
+
+    // ---------- Gespeicherte Rechnungen ----------
+
+    /** Aktuelle Rechnung speichern (neu oder aktualisieren). */
+    private fun persist() {
+        val s = _state.value
+        if (s.receipt.items.isEmpty()) return
+        val id = s.billId ?: System.currentTimeMillis()
+        val created = if (s.createdAt > 0) s.createdAt else System.currentTimeMillis()
+        val bill = SavedBill(id, created, Money.currency, s.persons, s.receipt, s.payerId, s.paid)
+        val bills = (listOf(bill) + s.bills.filterNot { it.id == id }).sortedByDescending { it.createdAt }
+        _state.update { it.copy(billId = id, createdAt = created, bills = bills) }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { store.save(bills) } }
+    }
+
+    fun openBill(b: SavedBill) {
+        Money.currency = b.currency
+        nextId = maxOf(nextId, (b.receipt.items.maxOfOrNull { it.id } ?: 0) + 1)
+        _state.update {
+            it.copy(screen = Screen.RESULT, persons = b.persons, receipt = b.receipt, payerId = b.payerId, paid = b.paid,
+                billId = b.id, createdAt = b.createdAt, quickPersonId = null, sumCheck = recheck(b.receipt), scanError = null)
+        }
+    }
+
+    fun deleteBill(id: Long) {
+        val bills = _state.value.bills.filterNot { it.id == id }
+        _state.update { if (it.billId == id) it.copy(bills = bills, billId = null, createdAt = 0) else it.copy(bills = bills) }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { store.save(bills) } }
+    }
+
+    fun togglePaid(personId: Int) {
+        _state.update { it.copy(paid = if (personId in it.paid) it.paid - personId else it.paid + personId) }
+        persist()
+    }
 
     // ---------- Scannen ----------
 
@@ -92,7 +139,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
         _state.update {
             it.copy(
-                scanning = false, screen = Screen.ITEMS,
+                scanning = false, screen = Screen.ITEMS, billId = null, createdAt = 0, paid = emptySet(), payerId = null,
                 receipt = Receipt(p.merchant, items, fees, p.totalCents),
                 sumCheck = p.sumCheck, differenceCents = p.differenceCents,
             )
@@ -100,7 +147,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun startManual() = _state.update {
-        it.copy(screen = Screen.ITEMS, receipt = Receipt(), sumCheck = SumCheck.UNKNOWN, scanError = null)
+        it.copy(screen = Screen.ITEMS, receipt = Receipt(), sumCheck = SumCheck.UNKNOWN, scanError = null,
+            billId = null, createdAt = 0, paid = emptySet(), payerId = null)
     }
 
     fun clearError() = _state.update { it.copy(scanError = null) }
@@ -199,7 +247,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         s.copy(receipt = r, sumCheck = recheck(r))
     }
 
-    fun setPayer(id: Int?) = _state.update { it.copy(payerId = id) }
+    fun setPayer(id: Int?) {
+        _state.update { it.copy(payerId = id, paid = if (id != null) it.paid - id else it.paid) }
+        persist()
+    }
 
     private fun loadRecent() = prefs.getString("namen", "")!!.split("\n").filter { it.isNotBlank() }
     private fun saveRecent(names: List<String>) = prefs.edit().putString("namen", names.joinToString("\n")).apply()

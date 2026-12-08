@@ -25,7 +25,15 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Receipt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -51,10 +59,18 @@ fun ResultScreen(state: UiState, vm: MainViewModel) {
     val res = state.result
     val context = LocalContext.current
     val payer = state.persons.firstOrNull { it.id == state.payerId }
-    var expanded by rememberSaveable { mutableStateOf<Int?>(state.persons.firstOrNull()?.id) }
+    var expanded by rememberSaveable { mutableStateOf<Int?>(null) }
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    val debtors = res.persons.filter { it.person.id != state.payerId && it.totalCents > 0 }
+    val open = debtors.filter { it.person.id !in state.paid }
 
     AppScaffold(
         title = "Wer zahlt was?", subtitle = state.receipt.merchant.ifBlank { null }, step = 5, onBack = vm::back,
+        trailing = {
+            if (state.billId != null) IconButton(onClick = { confirmDelete = true }) {
+                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Rechnung löschen", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
         bottomBar = {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 SecondaryButton("Neuer Bon", { vm.newBill() }, Modifier.weight(1f), Icons.Rounded.Receipt)
@@ -108,9 +124,17 @@ fun ResultScreen(state: UiState, vm: MainViewModel) {
                     }
                 }
             }
+            item {
+                when {
+                    payer == null -> Banner(Tone.INFO, "Wähle, wer bezahlt hat. Dann kannst du abhaken, wer schon zurückgezahlt hat.", Icons.Rounded.Info)
+                    open.isEmpty() -> Banner(Tone.OK, "Alles beglichen – alle haben ${payer.name} bezahlt.", Icons.Rounded.CheckCircle)
+                    else -> Banner(Tone.WARN, "Noch offen: ${open.joinToString { it.person.name }} (${Money.format(open.sumOf { it.totalCents })}).", Icons.Rounded.Schedule)
+                }
+            }
             item { SectionLabel("Anteile") }
             items(res.persons, key = { it.person.id }) { pr ->
-                PersonCard(pr, payerName = payer?.name, isPayer = pr.person.id == payer?.id, open = expanded == pr.person.id) {
+                PersonCard(pr, payerName = payer?.name, isPayer = pr.person.id == payer?.id, open = expanded == pr.person.id,
+                    paid = pr.person.id in state.paid, onPaid = { vm.togglePaid(pr.person.id) }) {
                     expanded = if (expanded == pr.person.id) null else pr.person.id
                 }
             }
@@ -122,10 +146,11 @@ fun ResultScreen(state: UiState, vm: MainViewModel) {
             }
         }
     }
+    if (confirmDelete) DeleteDialog({ confirmDelete = false }) { confirmDelete = false; state.billId?.let { vm.deleteBill(it) }; vm.newBill() }
 }
 
 @Composable
-private fun PersonCard(pr: PersonResult, payerName: String?, isPayer: Boolean, open: Boolean, onToggle: () -> Unit) {
+private fun PersonCard(pr: PersonResult, payerName: String?, isPayer: Boolean, open: Boolean, paid: Boolean, onPaid: () -> Unit, onToggle: () -> Unit) {
     val color = personColor(pr.person.colorIndex)
     Surface(
         shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface,
@@ -138,7 +163,8 @@ private fun PersonCard(pr: PersonResult, payerName: String?, isPayer: Boolean, o
                 Column(Modifier.weight(1f)) {
                     Text(pr.person.name, style = MaterialTheme.typography.titleMedium)
                     val sub = when {
-                        isPayer -> "hat bezahlt"
+                        isPayer -> "hat die Rechnung bezahlt"
+                        paid && payerName != null -> "hat $payerName bezahlt"
                         payerName != null && pr.totalCents > 0 -> "schuldet $payerName"
                         else -> "${pr.lines.size} Positionen"
                     }
@@ -146,6 +172,17 @@ private fun PersonCard(pr: PersonResult, payerName: String?, isPayer: Boolean, o
                 }
                 Text(Money.format(pr.totalCents), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (!isPayer && payerName != null && pr.totalCents > 0) {
+                Spacer(Modifier.height(12.dp))
+                val c = if (paid) Status.ok else Status.warn
+                Surface(onClick = onPaid, shape = RoundedCornerShape(12.dp), color = c.container, modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(if (paid) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null, tint = c.content)
+                        Spacer(Modifier.width(10.dp))
+                        Text(if (paid) "Bezahlt" else "Offen – antippen, wenn bezahlt", style = MaterialTheme.typography.titleSmall, color = c.content)
+                    }
+                }
             }
             AnimatedVisibility(open) {
                 Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -165,6 +202,15 @@ private fun PersonCard(pr: PersonResult, payerName: String?, isPayer: Boolean, o
 }
 
 @Composable
+private fun DeleteDialog(onDismiss: () -> Unit, onDelete: () -> Unit) = AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Rechnung löschen?") },
+    text = { Text("Die Rechnung wird aus der Liste entfernt.") },
+    confirmButton = { TextButton(onClick = onDelete) { Text("Löschen", color = MaterialTheme.colorScheme.error) } },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+)
+
+@Composable
 private fun Line(label: String, value: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     Row(Modifier.fillMaxWidth()) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = color, modifier = Modifier.weight(1f))
@@ -178,7 +224,8 @@ private fun shareText(state: UiState, res: SplitResult): String = buildString {
     appendLine()
     res.persons.forEach { pr ->
         val who = if (payer != null && pr.person.id != payer.id) " → an ${payer.name}" else if (pr.person.id == payer?.id) " (hat bezahlt)" else ""
-        appendLine("${pr.person.name}: ${Money.format(pr.totalCents)}$who")
+        val done = if (pr.person.id in state.paid) " ✓ bezahlt" else ""
+        appendLine("${pr.person.name}: ${Money.format(pr.totalCents)}$who$done")
         pr.lines.forEach { appendLine("  · ${it.itemName}${it.divisor?.let { d -> " ($d)" } ?: ""} ${Money.format(it.cents)}") }
         if (pr.serviceCents != 0L) appendLine("  · Service ${Money.format(pr.serviceCents)}")
         if (pr.taxAddedCents != 0L) appendLine("  · Steuer ${Money.format(pr.taxAddedCents)}")
