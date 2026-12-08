@@ -2,6 +2,7 @@ package de.paymypart.app.logic
 
 import java.text.Normalizer
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 /** Ein erkanntes Wort aus dem Foto mit seiner Position in Pixeln. */
@@ -105,7 +106,30 @@ object ReceiptParser {
             merged.servicePercent, merged.tipCents, merged.taxes).copy(currency = best.currency)
     }
 
-    fun parsePass(pass: OcrPass): ParsedReceipt = parseRows(buildRows(pass)).copy(currency = currencyOf(pass.words.map { it.text }))
+    fun parsePass(pass: OcrPass): ParsedReceipt {
+        val currency = currencyOf(pass.words.map { it.text })
+        val base = parseRows(buildRows(pass))
+        if (base.sumCheck == SumCheck.OK || pass.words.size < 6) return base.copy(currency = currency)
+        // Gewölbte Bons: Die Preisspalte steht oft um eine oder mehr Zeilen versetzt zu den Namen.
+        // Rechte Hälfte in halben Zeilen verschieben und die Lage nehmen, bei der die Summe aufgeht.
+        val minX = pass.words.minOf { it.left }
+        val width = (pass.words.maxOf { it.right } - minX).coerceAtLeast(1)
+        val h = median(pass.words.map { it.height.toFloat() })
+        var best = base
+        var bestScore = quality(base)
+        for (k in listOf(1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6)) {
+            val dy = (k * h * 0.5f).roundToInt()
+            val moved = pass.words.map { if (it.cx > minX + width * 0.5f) it.copy(top = it.top + dy, bottom = it.bottom + dy) else it }
+            val r = parseRows(buildRows(OcrPass(moved, pass.slope, pass.label, pass.slopes, pass.pageStarts)))
+            val q = quality(r) - abs(k)
+            if (q > bestScore) { best = r; bestScore = q }
+        }
+        return best.copy(currency = currency)
+    }
+
+    /** Wie stimmig ist ein Ergebnis? Summe passt > korrigiert > unbekannt > passt nicht; wenig Unsicheres. */
+    private fun quality(r: ParsedReceipt) = score(r.sumCheck) * 1000 + minOf(r.items.size, 30) * 3 -
+        r.items.count { it.uncertain } * 20 - r.items.count { it.name == "Position" } * 50
 
     private val currencyMarks = listOf(
         "PLN" to listOf("pln", "zł", "zl"), "TRY" to listOf("tl", "try", "₺"), "USD" to listOf("usd", "$"),

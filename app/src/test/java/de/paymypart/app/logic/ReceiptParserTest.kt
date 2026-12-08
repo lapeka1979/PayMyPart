@@ -311,4 +311,37 @@ class ReceiptParserTest {
         assertEquals(listOf(200L, 300L), r.items.map { it.priceCents })
         assertEquals(SumCheck.OK, r.sumCheck)
     }
+
+    @Test
+    fun preisspalteEineZeileVersetzt() {
+        // Wie auf dem gewölbten Żabka-Foto: rechts steht alles eine Zeile höher als links
+        val rows = listOf(
+            "PARAGON FISKALNY" to "",
+            "WODA NAŁĘCZÓW 1,5l-A" to "2szt. x3,70 7,40A",
+            "KAJZERKA PREM XXL 75g ODP-C" to "10szt. x0,79 7,90C",
+            "OPUST KAJZERKA PREM XXL 75g" to "-1,92C",
+            "OPUSTY ŁĄCZNIE" to "-1,92",
+            "SPRZEDAŻ OPODATKOWANA A" to "7,40",
+            "SPRZEDAŻ OPODATKOWANA C" to "5,98",
+            "PTU A 23%" to "1,38",
+            "PTU C 5%" to "0,28",
+            "SUMA PTU" to "1,66",
+            "SUMA PLN" to "13,38",
+            "OPAKOWANIA ZWROTNE WYDANIA" to "",
+            "KAUCJA ZA BUT. PLASTIKOWA" to "2 x0,50 1,00",
+            "OPAKOWANIA ZWROTNE SUMA" to "1,00",
+            "DO ZAPŁATY" to "14,38 PLN",
+            "GOTÓWKA" to "20,00 PLN",
+        )
+        val words = mutableListOf<OcrWord>()
+        rows.forEachIndexed { i, (left, right) ->
+            var x = 0
+            left.split(" ").forEach { w -> words += OcrWord(w, x, i * 30, x + w.length * 10, i * 30 + 22); x += w.length * 10 + 10 }
+            var rx = 400
+            right.split(" ").filter { it.isNotEmpty() }.forEach { w -> val y = (i - 1) * 30; words += OcrWord(w, rx, y, rx + w.length * 10, y + 22); rx += w.length * 10 + 10 }
+        }
+        val r = ReceiptParser.parse(listOf(OcrPass(words)))
+        assertEquals(listOf(740L, 598L, 100L), r.items.map { it.priceCents })
+        assertEquals(SumCheck.OK, r.sumCheck)
+    }
 }
