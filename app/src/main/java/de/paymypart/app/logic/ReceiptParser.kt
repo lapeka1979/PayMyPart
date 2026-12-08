@@ -12,7 +12,15 @@ data class OcrWord(val text: String, val left: Int, val top: Int, val right: Int
 }
 
 /** Ergebnis eines Lesedurchgangs: alle Wörter und die mittlere Schräglage der Zeilen (Pixel nach unten je Pixel nach rechts). */
-class OcrPass(val words: List<OcrWord>, val slope: Float = 0f, val label: String = "")
+class OcrPass(
+    val words: List<OcrWord>,
+    val slope: Float = 0f,
+    val label: String = "",
+    /** Schräglage einzelner Textzeilen: (Höhe, Wert). Genauer als [slope] bei gewölbten Bons. */
+    val slopes: List<Pair<Float, Float>> = emptyList(),
+    /** Beginn jedes Fotos (y), wenn ein langer Bon aus mehreren Fotos besteht. */
+    val pageStarts: List<Int> = emptyList(),
+)
 
 data class ParsedItem(
     val name: String,
@@ -163,19 +171,50 @@ object ReceiptParser {
         if (words.isEmpty()) return Rows(emptyList(), 0, 1)
         val minX = words.minOf { it.left }
         val maxX = words.maxOf { it.right }
+        // Mehrere Fotos: jedes für sich in Zeilen teilen, doppelte Zeilen an den Überlappungen entfernen
+        val starts = pass.pageStarts.sorted()
+        val pages = if (starts.size <= 1) listOf(words)
+        else words.groupBy { w -> starts.indexOfLast { it <= w.cy } }.toSortedMap().values.toList()
+        var rows = emptyList<Row>()
+        for (page in pages) {
+            val pageRows = assemble(page, pass)
+            rows = if (rows.isEmpty()) pageRows else rows + pageRows.drop(overlap(rows, pageRows))
+        }
+        return Rows(rows, minX, (maxX - minX).coerceAtLeast(1))
+    }
+
+    private fun assemble(words: List<OcrWord>, pass: OcrPass): List<Row> {
+        val minX = words.minOf { it.left }
         val h = median(words.map { it.height.toFloat() })
-        // Schräglage herausrechnen, damit eine Zeile auf einer Höhe liegt
-        val sorted = words.map { it to (it.cy - pass.slope * (it.cx - minX)) }.sortedBy { it.second }
+        // Schräglage dort messen, wo das Wort steht (Werbung unten ist oft gerader gedruckt als die Positionen)
+        fun slopeAt(y: Float): Float =
+            if (pass.slopes.isEmpty()) pass.slope else {
+                val near = pass.slopes.filter { abs(it.first - y) <= h * 5 }.takeIf { it.size >= 3 } ?: pass.slopes.sortedBy { abs(it.first - y) }.take(3)
+                median(near.map { it.second })
+            }
+        val sorted = words.map { it to (it.cy - slopeAt(it.cy) * (it.cx - minX)) }.sortedBy { it.second }
         val groups = mutableListOf<MutableList<Pair<OcrWord, Float>>>()
         for (w in sorted) {
             val g = groups.lastOrNull()
             if (g != null && abs(w.second - g.map { it.second }.average().toFloat()) < h * 0.6f) g += w else groups += mutableListOf(w)
         }
-        val rows = groups.map { g ->
+        return groups.map { g ->
             val ws = g.map { it.first }.sortedBy { it.left }
             Row(tokenize(ws), g.map { it.second }.average().toFloat(), ws.first().left, ws.last().right)
         }
-        return Rows(rows, minX, (maxX - minX).coerceAtLeast(1))
+    }
+
+    /** Wie viele Zeilen am Anfang von [next] wiederholen das Ende von [prev]? */
+    private fun overlap(prev: List<Row>, next: List<Row>): Int {
+        fun key(r: Row) = r.text.lowercase().replace(Regex("[^\\p{L}\\d]"), "")
+        for (n in minOf(prev.size, next.size, 40) downTo 2) {
+            val matches = (0 until n).count { k ->
+                val a = key(prev[prev.size - n + k]); val b = key(next[k])
+                a.isNotEmpty() && b.isNotEmpty() && textSimilarity(a, b) >= 0.7
+            }
+            if (matches >= maxOf(2, (n * 0.6).toInt())) return n
+        }
+        return 0
     }
 
     private val amountRx = Regex("""^(-)?(?:€|EUR)?(\d{1,3}(?:\.\d{3})+|\d{1,6})[.,](\d{2})(-)?(?:€|EUR)?([*A-Za-z])?$""")
@@ -237,8 +276,11 @@ object ReceiptParser {
 
     private enum class Kind { NONE, TOTAL, SUBTOTAL, SERVICE, TIP, TAX, DISCOUNT, DEPOSIT, PAYMENT, IGNORE }
 
+    /** Zusammenfassungen, die nur informieren (nicht nochmal abziehen). */
+    private val infoWords = listOf("opusty lacznie", "rabaty lacznie", "suma rabatow", "summe rabatt", "gesamtersparnis", "sie sparen", "ihre ersparnis",
+        "opakowania zwrotne suma", "zwrotne suma", "pfand summe", "summe pfand")
     private val subtotalWords = listOf("zwischensumme", "zwsumme", "subtotal", "sub total", "ara toplam", "aratoplam", "zw summe", "suma czesciowa", "sprzedaz opod", "sprzedaz zwol", "sprzedaz opodatkowana")
-    private val totalWords = listOf("summe", "gesamt", "total", "zu zahlen", "zuzahlen", "endbetrag", "toplam", "razem", "suma", "importe", "totale", "amount due", "balance due")
+    private val totalWords = listOf("summe", "gesamt", "total", "zu zahlen", "zuzahlen", "endbetrag", "toplam", "razem", "suma", "importe", "totale", "amount due", "balance due", "do zaplaty", "zu zahlen")
     private val serviceWords = listOf("service", "bedienung", "servis", "serwis", "coperto", "servizio", "gedeck")
     private val tipWords = listOf("trinkgeld", "gratuity", "bahsis", "napiwek", "mancia")
     private val tipShort = setOf("tip")
@@ -246,8 +288,8 @@ object ReceiptParser {
         "toplam kdv", "kdv toplam", "suma vat")
     private val taxWords = listOf("mwst", "mehrwertsteuer", "umsatzsteuer", "steuer", "kdv", "netto", "brutto", "vat")
     private val taxShort = setOf("ust", "tax", "ptu", "iva", "vat")
-    private val discountWords = listOf("rabatt", "nachlass", "discount", "indirim", "rabat", "gutschein", "coupon", "preisvorteil", "sconto", "ersparnis")
-    private val depositWords = listOf("pfand", "leergut", "kaucja", "depozito")
+    private val discountWords = listOf("rabatt", "nachlass", "discount", "indirim", "rabat", "opust", "gutschein", "coupon", "preisvorteil", "sconto", "ersparnis")
+    private val depositWords = listOf("pfand", "leergut", "kaucja", "depozito", "opakowania zwrotne wyd")
     private val paymentWords = listOf("gegeben", "rueckgeld", "wechselgeld", "girocard", "kartenzahlung", "mastercard", "maestro", "visa", "kreditkarte",
         "ec karte", "eckarte", "bezahlt", "zahlung", "nakit", "kredi kart", "gotowka", "reszta", "karta", "cash", "change", "paypal", "kontaktlos")
     private val paymentShort = setOf("bar", "ec", "card")
@@ -273,15 +315,18 @@ object ReceiptParser {
         val words = n.split(" ").toSet()
         fun has(list: List<String>) = list.any { n.contains(it) }
         fun hasWord(set: Set<String>) = words.any { it in set }
+        // Lesefehler zulassen: "SUHA PLN" ist "SUMA PLN", "OPODATKOMANA" ist "OPODATKOWANA"
+        fun near(vararg keys: String) = keys.any { k -> words.any { w -> w.length >= 4 && textSimilarity(w, k) >= (if (k.length >= 8) 0.8 else 0.74) } }
         return when {
-            has(subtotalWords) -> Kind.SUBTOTAL
+            has(infoWords) -> Kind.IGNORE
+            has(subtotalWords) || near("zwischensumme", "opodatkowana") -> Kind.SUBTOTAL
             has(taxPhrases) -> Kind.TAX
             has(tipWords) || hasWord(tipShort) -> Kind.TIP
             has(serviceWords) && !has(ignoreWords) -> Kind.SERVICE
             has(depositWords) -> Kind.DEPOSIT
             has(discountWords) -> Kind.DISCOUNT
             has(ignoreWords) || hasWord(ignoreShort) -> Kind.IGNORE
-            has(totalWords) -> Kind.TOTAL
+            has(totalWords) || near("suma", "summe", "gesamt", "total", "razem", "toplam") -> Kind.TOTAL
             has(taxWords) || hasWord(taxShort) -> Kind.TAX
             has(paymentWords) || hasWord(paymentShort) -> Kind.PAYMENT
             else -> Kind.NONE
@@ -342,7 +387,12 @@ object ReceiptParser {
                     if (prev != null) { prev.price += minus; prev.notes += "inkl. Rabatt ${Money.format(minus)}" }
                     else items += MutableItem(cleanName(row, price).ifBlank { "Rabatt" }, 1, minus, price.fixed)
                 }
-                Kind.DEPOSIT -> if (priceCents != null && section <= 1) {
+                Kind.DEPOSIT -> if (priceCents != null && section == 2) {
+                    var name = cleanName(row, price)
+                    var qty = 1
+                    (unitTailRx.find(name) ?: qtyTailRx.find(name))?.let { m -> qty = m.groupValues[1].toInt(); name = name.substring(0, m.range.first) }
+                    items += MutableItem(name.ifBlank { "Pfand" }, qty, priceCents, price.fixed, mutableListOf("Pfand"))
+                } else if (priceCents != null && section <= 1) {
                     val prev = items.lastOrNull()
                     val name = cleanName(row, price)
                     if (priceCents > 0 && prev != null && !normalize(prev.name).contains("pfand")) {
@@ -550,8 +600,9 @@ object ReceiptParser {
 
     // ---------- Hilfen ----------
 
-    fun similarity(a: String, b: String): Double {
-        val x = normalize(a); val y = normalize(b)
+    fun similarity(a: String, b: String): Double = textSimilarity(normalize(a), normalize(b))
+
+    private fun textSimilarity(x: String, y: String): Double {
         if (x.isEmpty() || y.isEmpty()) return 0.0
         if (x == y) return 1.0
         val d = Array(x.length + 1) { IntArray(y.length + 1) }

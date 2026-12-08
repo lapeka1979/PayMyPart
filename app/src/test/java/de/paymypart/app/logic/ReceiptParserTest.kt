@@ -248,4 +248,67 @@ class ReceiptParserTest {
         assertEquals(1846L, r.taxCents)
         assertEquals("Restauracja Zapiecek", r.merchant)
     }
+
+    @Test
+    fun zabkaMitRabattPfandUndLesefehlern() {
+        // Sklep Żabka, Warschau (Foto vom 08.12.2026)
+        val r = ReceiptParser.parseLines(listOf(
+            "Sklep Żabka Z9164",
+            "NIP 1132911733 nr:304156",
+            "PARAGON FISKALNY",
+            "WODA NAŁĘCZÓW 1,5l-A 2szt. x3,70 | 7,40A",
+            "KAJZERKA PREM XXL 75g ODP-C 10szt. x0,79 | 7,90C",
+            "OPUST KAJZERKA PREM XXL 75g 0-C | -1,92C",
+            "OPUSTY ŁĄCZNIE | -1,92",
+            "SPRZEDAŻ OPODATKOMANA A | 7,40",
+            "SPRZEDAŻ OPODATKOWANA C | 5,98",
+            "PTU A 23% | 1,38",
+            "PTU C 5% | 0,28",
+            "SUMA PTU | 1,66",
+            "SUHA PLN | 13,38",
+            "OPAKOWANIA ZWROTNE WYDANIA",
+            "KAUCJA ZA BUT. PLASTIKOWA 2 x0,50 | 1,00",
+            "OPAKOWANIA ZWROTNE SUMA | 1,00",
+            "DO ZAPŁATY | 14,38 PLN",
+            "ROZLICZENIE PŁATNOŚCI",
+            "GOTÓWKA | 20,00 PLN",
+            "RESZTA GOTÓWKA | 5,62 PLN",
+            "-75 zł na pierwsze zamówienie",
+        ))
+        assertEquals(listOf("WODA NAŁĘCZÓW 1,5l-A", "KAJZERKA PREM XXL 75g ODP-C", "KAUCJA ZA BUT. PLASTIKOWA"), r.items.map { it.name })
+        assertEquals(listOf(2, 10, 2), r.items.map { it.quantity })
+        assertEquals(listOf(740L, 598L, 100L), r.items.map { it.priceCents })
+        assertEquals(1438L, r.totalCents)
+        assertEquals(166L, r.taxCents)
+        assertEquals("PLN", r.currency)
+        assertEquals(SumCheck.OK, r.sumCheck)
+    }
+
+    @Test
+    fun ueberlappendeFotosOhneDoppelteZeilen() {
+        fun page(off: Int, lines: List<Pair<String, String>>) = lines.mapIndexed { i, (n, p) ->
+            listOf(OcrWord(n, 0, off + i * 40, n.length * 12, off + i * 40 + 24), OcrWord(p, 500, off + i * 40, 560, off + i * 40 + 24))
+        }.flatten()
+        val p1 = page(0, listOf("Pizza" to "9,00", "Cola" to "3,00", "Bier" to "4,00"))
+        val p2 = page(1000, listOf("Cola" to "3,00", "Bier" to "4,00", "Kaffee" to "2,50", "Summe" to "18,50"))
+        val r = ReceiptParser.parse(listOf(OcrPass(p1 + p2, pageStarts = listOf(0, 1000))))
+        assertEquals(listOf("Pizza", "Cola", "Bier", "Kaffee"), r.items.map { it.name })
+        assertEquals(SumCheck.OK, r.sumCheck)
+    }
+
+    @Test
+    fun schraeglageWirdOertlichGemessen() {
+        // Positionen oben schräg (rechts eine Zeile höher), Werbung unten gerade
+        fun w(t: String, x: Int, y: Int) = OcrWord(t, x, y, x + t.length * 12, y + 24)
+        val words = listOf(
+            w("Wasser", 0, 100), w("2,00", 500, 60),
+            w("Brot", 0, 140), w("3,00", 500, 100),
+            w("Summe", 0, 180), w("5,00", 500, 140),
+            w("Werbung", 0, 400), w("Werbung", 0, 440), w("Werbung", 0, 480), w("Werbung", 0, 520), w("Werbung", 0, 560),
+        )
+        val slopes = listOf(80f to -0.08f, 120f to -0.08f, 160f to -0.08f) + (400..560 step 40).map { it.toFloat() to 0f }
+        val r = ReceiptParser.parse(listOf(OcrPass(words, slope = 0f, slopes = slopes)))
+        assertEquals(listOf(200L, 300L), r.items.map { it.priceCents })
+        assertEquals(SumCheck.OK, r.sumCheck)
+    }
 }

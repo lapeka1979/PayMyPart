@@ -39,10 +39,12 @@ object ReceiptScanner {
         try {
             val variants = listOf("original", "kontrast", "schwelle")
             val words = variants.associateWith { mutableListOf<OcrWord>() }
-            val slopes = variants.associateWith { mutableListOf<Float>() }
+            val slopes = variants.associateWith { mutableListOf<Pair<Float, Float>>() }
+            val starts = mutableListOf<Int>()
             var offsetY = 0
             for (uri in uris) {
                 val bitmap = withContext(Dispatchers.IO) { load(context, uri) } ?: continue
+                starts += offsetY
                 for (v in variants) {
                     val img = when (v) {
                         "kontrast" -> withContext(Dispatchers.Default) { contrast(bitmap) }
@@ -51,12 +53,15 @@ object ReceiptScanner {
                     }
                     val pass = runCatching { recognize(recognizer, img, offsetY) }.getOrNull()
                     if (img !== bitmap) img.recycle()
-                    if (pass != null) { words.getValue(v) += pass.words; slopes.getValue(v) += pass.slope }
+                    if (pass != null) { words.getValue(v) += pass.words; slopes.getValue(v) += pass.slopes }
                 }
                 offsetY += bitmap.height + 200
                 bitmap.recycle()
             }
-            return variants.map { v -> OcrPass(words.getValue(v), median(slopes.getValue(v)), v) }
+            return variants.map { v ->
+                val sl = slopes.getValue(v)
+                OcrPass(words.getValue(v), median(sl.map { it.second }), v, sl, starts)
+            }
         } finally {
             recognizer.close()
         }
@@ -69,19 +74,19 @@ object ReceiptScanner {
                 .addOnFailureListener { cont.resumeWithException(it) }
         }
         val words = mutableListOf<OcrWord>()
-        val slopes = mutableListOf<Float>()
+        val slopes = mutableListOf<Pair<Float, Float>>()
         for (block in text.textBlocks) for (line in block.lines) {
             val c = line.cornerPoints
             if (c != null && c.size >= 2) {
                 val dx = (c[1].x - c[0].x).toFloat()
-                if (dx > 60) slopes += (c[1].y - c[0].y) / dx
+                if (dx > 60) slopes += ((c[0].y + c[1].y) / 2f + offsetY) to (c[1].y - c[0].y) / dx
             }
             for (el in line.elements) {
                 val b = el.boundingBox ?: continue
                 words += OcrWord(el.text, b.left, b.top + offsetY, b.right, b.bottom + offsetY)
             }
         }
-        return OcrPass(words, median(slopes))
+        return OcrPass(words, median(slopes.map { it.second }), slopes = slopes)
     }
 
     /** Bild laden, höchstens 2400 Pixel lang, aufrecht gedreht. */
