@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -153,6 +155,11 @@ private fun ShareSheet(item: Item, persons: List<Person>, onDismiss: () -> Unit,
                     persons.forEach { p -> if (all) weights.remove(p.id) else weights[p.id] = weights[p.id]?.takeIf { it > 0 } ?: 1 }
                 }) { Text(if (persons.all { (weights[it.id] ?: 0) > 0 }) "Keiner" else "Alle") }
             }
+            // Personenliste scrollt, damit „Übernehmen“ bei vielen Personen sichtbar bleibt
+            Column(
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
             persons.forEach { p ->
                 val w = weights[p.id] ?: 0
                 val color = personColor(p.colorIndex)
@@ -181,6 +188,7 @@ private fun ShareSheet(item: Item, persons: List<Person>, onDismiss: () -> Unit,
                         }
                     }
                 }
+            }
             }
             val sum = weights.values.filter { it > 0 }.sum()
             if (sum > 0) {
