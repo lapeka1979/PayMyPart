@@ -38,6 +38,18 @@ class SplitCalculatorTest {
     }
 
     @Test
+    fun serviceInProzentAufDieSumme() {
+        // 10 % auf 86,90 € Positionen = 8,69 €, gleiches Ergebnis wie der feste Betrag im Entwurf
+        val fees = Fees(serviceCents = 0, servicePercent = 10.0, serviceAsPercent = true, taxCents = 1526, taxRatePercent = 19.0)
+        val r = SplitCalculator.calculate(all, Receipt(items = dinner, fees = fees))
+        assertEquals(869, r.serviceCents)
+        assertEquals(9559, r.grandTotalCents)
+        assertEquals(listOf(2115L, 2885L, 1994L, 2565L), r.persons.map { it.totalCents })
+        assertEquals(869, fees.serviceFor(8690))
+        assertEquals(0, fees.copy(serviceAsPercent = false).serviceFor(8690))
+    }
+
+    @Test
     fun serviceGleichVerteilt() {
         val r = SplitCalculator.calculate(all, Receipt(items = dinner, fees = Fees(serviceCents = 800, serviceMode = FeeMode.EQUAL)))
         assertEquals(listOf(200L, 200L, 200L, 200L), r.persons.map { it.serviceCents })

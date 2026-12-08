@@ -19,7 +19,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,7 +56,18 @@ fun FeesScreen(state: UiState, vm: MainViewModel) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             AppCard {
-                Header("Servicegebühr" + (f.servicePercent?.let { " ${Money.percent(it)} %" } ?: ""), Money.format(f.serviceCents)) { dialog = "service" }
+                val itemsSum = state.receipt.items.sumOf { it.priceCents }
+                Header("Servicegebühr" + (f.servicePercent?.let { " ${Money.percent(it)} %" } ?: ""), Money.format(f.serviceFor(itemsSum))) {
+                    dialog = if (f.serviceAsPercent) "servicePercent" else "service"
+                }
+                Segmented(listOf("Betrag", "Prozent"), if (f.serviceAsPercent) 1 else 0) { i ->
+                    when {
+                        i == 0 -> vm.setFees { it.copy(serviceAsPercent = false) }
+                        !f.serviceAsPercent -> dialog = "servicePercent"
+                    }
+                }
+                if (f.serviceAsPercent && f.servicePercent != null)
+                    Hint("${Money.percent(f.servicePercent)} % auf die Summe der Positionen (${Money.format(itemsSum)}).")
                 Segmented(listOf("Anteilig", "Gleich", "Ignorieren"), FeeMode.entries.indexOf(f.serviceMode)) { i -> vm.setFees { it.copy(serviceMode = FeeMode.entries[i]) } }
                 Hint(when (f.serviceMode) {
                     FeeMode.PROPORTIONAL -> "Wer mehr bestellt hat, zahlt auch mehr Service."
@@ -90,7 +106,10 @@ fun FeesScreen(state: UiState, vm: MainViewModel) {
     }
 
     when (dialog) {
-        "service" -> MoneyDialog("Servicegebühr", f.serviceCents, { dialog = null }) { v -> vm.setFees { it.copy(serviceCents = v ?: 0, servicePercent = null) }; dialog = null }
+        "service" -> MoneyDialog("Servicegebühr", f.serviceCents, { dialog = null }) { v -> vm.setFees { it.copy(serviceCents = v ?: 0, servicePercent = null, serviceAsPercent = false) }; dialog = null }
+        "servicePercent" -> PercentDialog("Servicegebühr in Prozent", f.servicePercent, { dialog = null }) { p ->
+            vm.setFees { it.copy(servicePercent = p, serviceAsPercent = p != null) }; dialog = null
+        }
         "tax" -> MoneyDialog("Mehrwertsteuer", f.taxCents, { dialog = null }) { v -> vm.setFees { it.copy(taxCents = v ?: 0) }; dialog = null }
         "tip" -> MoneyDialog("Trinkgeld (Betrag)", f.tipCents, { dialog = null }) { v -> vm.setFees { it.copy(tipCents = v ?: 0, tipPercent = 0.0) }; dialog = null }
         "discount" -> MoneyDialog("Rabatt auf alles", f.discountCents, { dialog = null }) { v -> vm.setFees { it.copy(discountCents = kotlin.math.abs(v ?: 0)) }; dialog = null }
@@ -103,6 +122,26 @@ private fun Header(title: String, value: String, onEdit: () -> Unit) {
         Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
         Text(value, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
     }
+}
+
+/** Eingabe eines Prozentsatzes, z. B. „10“ oder „12,5“. Leer = kein Prozent. */
+@Composable
+private fun PercentDialog(title: String, value: Double?, onDismiss: () -> Unit, onSave: (Double?) -> Unit) {
+    var text by rememberSaveable { mutableStateOf(value?.let { Money.percent(it) } ?: "") }
+    val parsed = text.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.0..100.0 }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(text, { text = it }, singleLine = true, suffix = { Text("%") }, isError = text.isNotBlank() && parsed == null,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+                Text("Wird auf die Summe aller Positionen gerechnet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { TextButton(onClick = { if (text.isBlank() || parsed != null) onSave(parsed) }) { Text("Übernehmen") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Abbrechen") } },
+    )
 }
 
 @Composable

@@ -69,7 +69,7 @@ object SplitCalculator {
         }
 
         val participants = persons.filter { p -> receipt.items.any { (it.shares[p.id] ?: 0) > 0 } }
-        val serviceUsed = if (fees.serviceMode == FeeMode.IGNORE) 0L else fees.serviceCents
+        val serviceUsed = if (fees.serviceMode == FeeMode.IGNORE) 0L else fees.serviceFor(itemsTotal)
         val taxAdded = if (fees.taxIncluded) 0L else fees.taxCents
         val discount = fees.discountCents.coerceAtLeast(0)
         val billBeforeTip = itemsTotal + serviceUsed + taxAdded - discount

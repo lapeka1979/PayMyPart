@@ -27,6 +27,8 @@ data class Fees(
     /** Servicegebühr vom Bon. */
     val serviceCents: Long = 0,
     val servicePercent: Double? = null,
+    /** true: Service wird als [servicePercent] Prozent der Positionen berechnet statt als fester Betrag. */
+    val serviceAsPercent: Boolean = false,
     val serviceMode: FeeMode = FeeMode.PROPORTIONAL,
     /** Mehrwertsteuer vom Bon (Summe aller Steuersätze). */
     val taxCents: Long = 0,
@@ -40,7 +42,11 @@ data class Fees(
     val tipMode: FeeMode = FeeMode.PROPORTIONAL,
     /** Rabatt oder Gutschein auf die ganze Rechnung (positiver Betrag), wird anteilig abgezogen. */
     val discountCents: Long = 0,
-)
+) {
+    /** Servicegebühr in Cent; bei Prozent-Angabe aus der Summe der Positionen [itemsCents] berechnet. */
+    fun serviceFor(itemsCents: Long): Long =
+        if (serviceAsPercent && servicePercent != null) Math.round(itemsCents * servicePercent / 100.0) else serviceCents
+}
 
 /** Ein Bon mit allem, was zur Abrechnung gehört. */
 data class Receipt(
