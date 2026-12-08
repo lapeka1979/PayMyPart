@@ -140,6 +140,22 @@ class ReceiptParserTest {
     }
 
     @Test
+    fun serwisMitLesefehlerUndOhneProzentzeichen() {
+        val r = ReceiptParser.parseLines(listOf(
+            "Restauracja Pod Lipą",
+            "Pierogi ruskie | 280,00",
+            "Żurek | 190,00",
+            "Piwo | 90,00",
+            "SERMIS 10. | 56,00",
+            "SUMA PLN | 616,00",
+        ))
+        assertEquals(3, r.items.size)
+        assertEquals(5600, r.serviceCents)
+        assertEquals(10.0, r.servicePercent!!, 0.0)
+        assertEquals(SumCheck.OK, r.sumCheck)
+    }
+
+    @Test
     fun polnischerParagon() {
         val r = ReceiptParser.parseLines(listOf(
             "Restauracja Pod Lipą",

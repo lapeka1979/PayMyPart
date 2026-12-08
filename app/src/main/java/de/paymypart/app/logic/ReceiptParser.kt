@@ -348,7 +348,7 @@ object ReceiptParser {
             has(subtotalWords) || near("zwischensumme", "opodatkowana", "sprzedaz") -> Kind.SUBTOTAL
             has(taxPhrases) -> Kind.TAX
             has(tipWords) || hasWord(tipShort) -> Kind.TIP
-            has(serviceWords) && !has(ignoreWords) -> Kind.SERVICE
+            (has(serviceWords) || near("serwis", "servis", "service")) && !has(ignoreWords) -> Kind.SERVICE
             has(depositWords) -> Kind.DEPOSIT
             has(discountWords) -> Kind.DISCOUNT
             has(ignoreWords) || hasWord(ignoreShort) -> Kind.IGNORE
@@ -575,6 +575,12 @@ object ReceiptParser {
         val total = totalsIn.maxOrNull()
         var subtotal = subtotalIn ?: totalsIn.filter { it != total }.maxOrNull()
         val itemsSum = items.sumOf { it.priceCents }
+        // Prozentsatz fehlt oder ist unlesbar ("SERWIS 10." ohne %): aus Service und Positionen ableiten
+        var servicePercent = servicePercent
+        if (servicePercent == null && service > 0 && itemsSum > 0) {
+            val p = Math.round(service * 200.0 / itemsSum) / 2.0
+            if (p in 0.5..30.0 && abs(Math.round(itemsSum * p / 100.0) - service) <= 1) servicePercent = p
+        }
 
         // Kommt die Steuer obendrauf? Dann ist Summe = Positionen + Service + Trinkgeld + Steuer
         val baseKnown = subtotal ?: itemsSum
