@@ -346,6 +346,28 @@ class ReceiptParserTest {
     }
 
     @Test
+    fun verstuemmelteZwischensummenSindKeinePositionen() {
+        // Zweiter Scan desselben Żabka-Bons: Zwischensummen und Rabatt-Summe kaum lesbar
+        val r = ReceiptParser.parseLines(listOf(
+            "PARAGON FISKALNY",
+            "WODA NAŁĘCZÓW 1,5l-A 2szt. x3,70 | 7,40A",
+            "KAJZERKA PREM XXL 75g ODP-C 10szt. x0,79 | 7,90C",
+            "OPUST KAJZERKA PREM XXL 75g | -1,92C",
+            "0PUSTY t ¿N1F | -1,92",
+            "SPRZEOAZ P0DATKÜNANA A | 7,40",
+            "SPAZEBAZ 0-00ATKGAANA C | 5,98",
+            "PTU A 23% | 1,38",
+            "PTU C 5% | 0,28",
+            "SUMA PTU | 1,66",
+            "SUMA PLN | 13,38",
+            "KAUCJA ZA BUT. PLASTIKOWA 2 x0,50 | 1,00",
+            "DO ZAPŁATY | 14,38 PLN",
+        ))
+        assertEquals(listOf(740L, 598L, 100L), r.items.map { it.priceCents })
+        assertEquals(SumCheck.OK, r.sumCheck)
+    }
+
+    @Test
     fun apothekeMitDreiZeilenJeProdukt() {
         // Apteka Polska, Gdańsk (Foto vom 08.12.2026)
         val r = ReceiptParser.parseLines(listOf(

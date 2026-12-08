@@ -342,10 +342,10 @@ object ReceiptParser {
         fun has(list: List<String>) = list.any { n.contains(it) }
         fun hasWord(set: Set<String>) = words.any { it in set }
         // Lesefehler zulassen: "SUHA PLN" ist "SUMA PLN", "OPODATKOMANA" ist "OPODATKOWANA"
-        fun near(vararg keys: String) = keys.any { k -> words.any { w -> w.length >= 4 && textSimilarity(w, k) >= (if (k.length >= 8) 0.8 else 0.74) } }
+        fun near(vararg keys: String) = keys.any { k -> words.any { w -> w.length >= 4 && textSimilarity(w, k) >= (if (k.length >= 8) 0.7 else 0.74) } }
         return when {
-            has(infoWords) -> Kind.IGNORE
-            has(subtotalWords) || near("zwischensumme", "opodatkowana") -> Kind.SUBTOTAL
+            has(infoWords) || near("lacznie") -> Kind.IGNORE
+            has(subtotalWords) || near("zwischensumme", "opodatkowana", "sprzedaz") -> Kind.SUBTOTAL
             has(taxPhrases) -> Kind.TAX
             has(tipWords) || hasWord(tipShort) -> Kind.TIP
             has(serviceWords) && !has(ignoreWords) -> Kind.SERVICE
@@ -373,7 +373,9 @@ object ReceiptParser {
     private val productCodeRx = Regex("""\s+(?:<\S+\s+)?\S*?\.\d{4,6}\s*[A-D]?$""")
     private val weightRx = Regex("""^\d+[.,]\d{1,3}\s?kg\b.*""", RegexOption.IGNORE_CASE)
 
-    private class MutableItem(var name: String, var quantity: Int, var price: Long, var uncertain: Boolean, val notes: MutableList<String> = mutableListOf(), var code: Char? = null)
+    private class MutableItem(var name: String, var quantity: Int, var price: Long, var uncertain: Boolean, val notes: MutableList<String> = mutableListOf(), var code: Char? = null) {
+        var lastDiscount = 0L
+    }
 
     private fun parseRows(r: Rows): ParsedReceipt {
         val rows = r.rows
@@ -389,6 +391,7 @@ object ReceiptParser {
         var pendingName: String? = null
         var pendingIndex = -10
         var pendingQty = 0 // Menge aus "2 x 0,65" für die nächste Position
+        var lastDiscountItem: MutableItem? = null
 
         rows.forEachIndexed { idx, row ->
             val kind = classify(row).let { if (it == Kind.PAYMENT && section < 2) Kind.NONE else it }
@@ -412,7 +415,9 @@ object ReceiptParser {
                 Kind.DISCOUNT -> if (priceCents != null && section <= 1) {
                     val minus = -abs(priceCents)
                     val prev = items.lastOrNull()
-                    if (prev != null) { prev.price += minus; prev.notes += "inkl. Rabatt ${Money.format(minus)}" }
+                    if (prev != null && prev === lastDiscountItem && prev.lastDiscount == minus) {
+                        // gleicher Betrag direkt nochmal: Rabatt-Summe ("OPUSTY ŁĄCZNIE"), nicht doppelt abziehen
+                    } else if (prev != null) { prev.price += minus; prev.notes += "inkl. Rabatt ${Money.format(minus)}"; prev.lastDiscount = minus; lastDiscountItem = prev }
                     else items += MutableItem(cleanName(row, price).ifBlank { "Rabatt" }, 1, minus, price.fixed)
                 }
                 Kind.DEPOSIT -> if (priceCents != null && section == 2) {
@@ -455,6 +460,8 @@ object ReceiptParser {
                         return@forEachIndexed
                     }
                     if (priceCents != null) {
+                        // Negativer Betrag gleich dem Rabatt direkt davor: Rabatt-Summe, nicht doppelt zählen
+                        if (priceCents < 0 && items.lastOrNull().let { it != null && it === lastDiscountItem && it.lastDiscount == priceCents }) return@forEachIndexed
                         var name = cleanName(row, price)
                         var qty = 1
                         qtyTimesRx.matchEntire(name)?.let { qty = it.groupValues[1].toInt(); name = it.groupValues[2] }
@@ -465,7 +472,10 @@ object ReceiptParser {
                         if (weightRx.matches(row.text) || letters < 2) {
                             if (pendingName != null && idx - pendingIndex == 1) name = pendingName!!
                             else if (priceCents < 0 && items.isNotEmpty()) {
-                                val prev = items.last(); prev.price += priceCents; prev.notes += "inkl. Abzug ${Money.format(priceCents)}"
+                                val prev = items.last()
+                                if (prev === lastDiscountItem && prev.lastDiscount == priceCents) return@forEachIndexed
+                                prev.price += priceCents; prev.notes += "inkl. Abzug ${Money.format(priceCents)}"
+                                prev.lastDiscount = priceCents; lastDiscountItem = prev
                                 return@forEachIndexed
                             } else if (weightRx.matches(row.text) && items.isNotEmpty() && items.last().price == 0L) {
                                 items.last().price = priceCents; return@forEachIndexed
