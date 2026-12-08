@@ -302,8 +302,10 @@ object ReceiptParser {
 
     /** Zusammenfassungen, die nur informieren (nicht nochmal abziehen). */
     private val infoWords = listOf("opusty lacznie", "rabaty lacznie", "suma rabatow", "summe rabatt", "gesamtersparnis", "sie sparen", "ihre ersparnis",
-        "opakowania zwrotne suma", "zwrotne suma", "pfand summe", "summe pfand")
-    private val subtotalWords = listOf("zwischensumme", "zwsumme", "subtotal", "sub total", "ara toplam", "aratoplam", "zw summe", "suma czesciowa", "sprzedaz opod", "sprzedaz zwol", "sprzedaz opodatkowana")
+        "opakowania zwrotne suma", "zwrotne suma", "pfand summe", "summe pfand",
+        // Apotheke: "Bez recepty 6,99" wiederholt nur den Preis der Position darüber
+        "bez recepty", "na recepte", "pelnoplatny", "refundacja")
+    private val subtotalWords = listOf("zwischensumme", "zwsumme", "subtotal", "sub total", "ara toplam", "aratoplam", "zw summe", "suma czesciowa", "sprzedaz opod", "sprzedaz zwol", "sprzedaz opodatkowana", "sp op")
     private val totalWords = listOf("summe", "gesamt", "total", "zu zahlen", "zuzahlen", "endbetrag", "toplam", "razem", "suma", "importe", "totale", "amount due", "balance due", "do zaplaty", "zu zahlen")
     private val serviceWords = listOf("service", "bedienung", "servis", "serwis", "coperto", "servizio", "gedeck")
     private val tipWords = listOf("trinkgeld", "gratuity", "bahsis", "napiwek", "mancia")
@@ -362,11 +364,13 @@ object ReceiptParser {
     private val qtyTimesRx = Regex("""^(\d{1,3})\s?[xX×*]\s+(.+)$""")
     private val qtyLeadRx = Regex("""^(\d{1,2})\s+(?=\p{L})(.+)$""")
     /** "2 x 0,65", "3 Stk x 1,29", "2 St. * 0,99 1,98" (Beträge sind hier schon als 0.65 normiert) */
-    private val unitRx = Regex("""^(\d{1,3})\s?(?:stk\.?|st\.?|stueck|stück|pcs|szt\.?|adet)?\s?[xX×*"'“”]\s?(-?\d+\.\d{2})(?:\s?(?:€|eur)?\s?/?\s?(?:stk|st)?\.?)?(?:\s+(-?\d+\.\d{2}))?\s*[*A-Za-z]?$""", RegexOption.IGNORE_CASE)
+    private val unitRx = Regex("""^(\d{1,3})\s?(?:stk\.?|st\.?|stueck|stück|pcs|szt\.?|adet|op\.?|opak\.?)?\s?[xX×*"'“”]\s?(-?\d+\.\d{2})(?:\s?(?:€|eur)?\s?/?\s?(?:stk|st)?\.?)?(?:\s*=?\s*(-?\d+\.\d{2}))?\s*[*A-Za-z]?$""", RegexOption.IGNORE_CASE)
     /** "WINO BIAŁE 1 szt *23,00" -> Menge 1, Name "WINO BIAŁE" */
     private val unitTailRx = Regex("""\s+(\d{1,3})\s?(?:stk\.?|st\.?|szt\.?|adet|pcs)?\s?[xX×*"'“”]\s?-?\d+[.,]\d{2}$""", RegexOption.IGNORE_CASE)
     /** "PATELNIA 1 x" oder "PLACEK GULASZ 1 52,99" (das x wurde nicht gelesen) */
     private val qtyTailRx = Regex("""\s+(\d{1,3})(?:\s?[xX×*"'“”]|\s+-?\d+[.,]\d{2})$""")
+    /** Produktnummer am Ende, z. B. "<H .2850 B", "OTC(2500A.5707B", "<P.12435 B" */
+    private val productCodeRx = Regex("""\s+(?:<\S+\s+)?\S*?\.\d{4,6}\s*[A-D]?$""")
     private val weightRx = Regex("""^\d+[.,]\d{1,3}\s?kg\b.*""", RegexOption.IGNORE_CASE)
 
     private class MutableItem(var name: String, var quantity: Int, var price: Long, var uncertain: Boolean, val notes: MutableList<String> = mutableListOf(), var code: Char? = null)
@@ -472,7 +476,8 @@ object ReceiptParser {
                         pendingName = null
                         section = 1
                     } else {
-                        val text = cleanName(row)
+                        val text = row.tokens.filter { !it.percent }.joinToString(" ") { it.text }
+                            .replace(productCodeRx, "").let { t -> if (row.amounts.isEmpty()) cleanName(row).replace(productCodeRx, "") else t.trim() }
                         if (text.count { it.isLetter() } >= 2) {
                             if (section == 0 && merchant.isBlank() && row.amounts.isEmpty() && text.count { it.isLetter() } >= 3) merchant = title(row)
                             pendingName = text; pendingIndex = idx

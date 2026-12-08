@@ -344,4 +344,29 @@ class ReceiptParserTest {
         assertEquals(listOf(740L, 598L, 100L), r.items.map { it.priceCents })
         assertEquals(SumCheck.OK, r.sumCheck)
     }
+
+    @Test
+    fun apothekeMitDreiZeilenJeProdukt() {
+        // Apteka Polska, Gdańsk (Foto vom 08.12.2026)
+        val r = ReceiptParser.parseLines(listOf(
+            "APTEKA POLSKA",
+            "PARAGON FISKALNY",
+            "Krople żołądkowe T 35 g <H .2850 B", "1 op * 6,99 = | 6,99 B", "Bez recepty | 6,99",
+            "Vit. A+E HASCO x30 kaps. OTC(2500A.5707B", "1 op * 6,99 = | 6,99 B", "Bez recepty | 6,99",
+            "Gripex x24 tabl <USP .1508 B", "1 op * 43,99 = | 43,99 B", "Bez recepty | 43,99",
+            "Polopiryna Complex x12 sasz. <P.12435 B", "1 op * 25,99 = | 25,99 B", "Bez recepty | 25,99",
+            "Hascovir PRO krem 0,05 g/1g 5 g .1881B", "1 op * 13,99 = | 13,99 B", "Bez recepty | 13,99",
+            "!!OPŁATA RECYKLINGOWA .9265 A", "1 op * 0,25 = | 0,25 A", "Bez recepty | 0,25",
+            "Sp.op.A | 0,25", "Sp.op.B | 97,95",
+            "PTU A=23,00% | 0,05", "PTU B= 8,00% | 7,26", "SUMA PTU | 7,31",
+            "SUMA PLN | 98,20", "DO ZAPŁATY PLN | 98,20",
+            "ZAPŁACONO GOTÓWKA PLN | 100,00", "RESZTA GOTÓWKA PLN | 1,80",
+        ))
+        assertEquals(6, r.items.size)
+        assertEquals("Krople żołądkowe T 35 g", r.items[0].name)
+        assertEquals("Hascovir PRO krem 0,05 g/1g 5 g", r.items[4].name)
+        assertEquals(listOf(699L, 699L, 4399L, 2599L, 1399L, 25L), r.items.map { it.priceCents })
+        assertEquals(731L, r.taxCents)
+        assertEquals(SumCheck.OK, r.sumCheck)
+    }
 }
