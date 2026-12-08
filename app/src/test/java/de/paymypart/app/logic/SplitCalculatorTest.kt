@@ -50,6 +50,29 @@ class SplitCalculatorTest {
     }
 
     @Test
+    fun mwstInProzentObendrauf() {
+        // 10 % MwSt. auf Positionen + 10 % Service jeder Person
+        val fees = Fees(servicePercent = 10.0, serviceAsPercent = true, taxRatePercent = 10.0, taxAsPercent = true, taxIncluded = false)
+        val items = listOf(item("Barszcz", 1800, 1), item("Placek", 5299, 1), item("Pierogi", 3000, 2))
+        val r = SplitCalculator.calculate(listOf(anna, ben), Receipt(items = items, fees = fees))
+        assertEquals(1010, r.serviceCents)
+        assertEquals(1111, r.taxAddedCents)
+        assertEquals(listOf(781L, 330L), r.persons.map { it.taxAddedCents })
+        assertEquals(10099 + 1010 + 1111L, r.grandTotalCents)
+        assertEquals(r.grandTotalCents, r.persons.sumOf { it.totalCents })
+        // Anna: 70,99 + 7,10 Service + 7,81 MwSt.
+        assertEquals(8590, r.persons[0].totalCents)
+    }
+
+    @Test
+    fun mwstInProzentEnthalten() {
+        val fees = Fees(taxRatePercent = 10.0, taxAsPercent = true, taxIncluded = true)
+        val r = SplitCalculator.calculate(listOf(anna), Receipt(items = listOf(item("Essen", 1100, 1)), fees = fees))
+        assertEquals(1100, r.grandTotalCents)
+        assertEquals(100, r.persons[0].taxIncludedCents)
+    }
+
+    @Test
     fun serviceGleichVerteilt() {
         val r = SplitCalculator.calculate(all, Receipt(items = dinner, fees = Fees(serviceCents = 800, serviceMode = FeeMode.EQUAL)))
         assertEquals(listOf(200L, 200L, 200L, 200L), r.persons.map { it.serviceCents })

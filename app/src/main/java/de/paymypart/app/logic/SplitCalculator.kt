@@ -70,8 +70,9 @@ object SplitCalculator {
 
         val participants = persons.filter { p -> receipt.items.any { (it.shares[p.id] ?: 0) > 0 } }
         val serviceUsed = if (fees.serviceMode == FeeMode.IGNORE) 0L else fees.serviceFor(itemsTotal)
-        val taxAdded = if (fees.taxIncluded) 0L else fees.taxCents
         val discount = fees.discountCents.coerceAtLeast(0)
+        val taxTotal = fees.taxFor(itemsTotal + serviceUsed - discount)
+        val taxAdded = if (fees.taxIncluded) 0L else taxTotal
         val billBeforeTip = itemsTotal + serviceUsed + taxAdded - discount
         val tipTotal = if (fees.tipMode == FeeMode.IGNORE) 0L
         else (billBeforeTip * fees.tipPercent / 100.0).roundToLong() + fees.tipCents
@@ -90,10 +91,12 @@ object SplitCalculator {
 
         // Enthaltene Steuer: bei bekanntem Satz aus dem Betrag, sonst anteilig wie auf dem Bon
         val includedTax = persons.indices.map { i ->
-            if (!fees.taxIncluded || fees.taxCents == 0L || grandTotal == 0L) 0L
+            if (!fees.taxIncluded || taxTotal == 0L || grandTotal == 0L) 0L
             else {
                 val rate = fees.taxRatePercent
-                if (rate != null) (rounded[i] * rate / (100.0 + rate)).roundToLong()
+                // Prozent-Angabe: Trinkgeld enthält keine MwSt.
+                if (rate != null && fees.taxAsPercent) ((rounded[i] - tip.getValue(persons[i].id)) * rate / (100.0 + rate)).roundToLong()
+                else if (rate != null) (rounded[i] * rate / (100.0 + rate)).roundToLong()
                 else (fees.taxCents.toDouble() * rounded[i] / grandTotal).roundToLong()
             }
         }

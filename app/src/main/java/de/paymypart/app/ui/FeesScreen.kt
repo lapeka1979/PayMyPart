@@ -76,9 +76,26 @@ fun FeesScreen(state: UiState, vm: MainViewModel) {
                 })
             }
             AppCard {
-                Header("Mehrwertsteuer" + (f.taxRatePercent?.let { " ${Money.percent(it)} %" } ?: ""), Money.format(f.taxCents)) { dialog = "tax" }
+                val itemsSum = state.receipt.items.sumOf { it.priceCents }
+                val taxBase = itemsSum + f.serviceFor(itemsSum) - f.discountCents
+                Header("Mehrwertsteuer" + (f.taxRatePercent?.let { " ${Money.percent(it)} %" } ?: ""), Money.format(f.taxFor(taxBase))) {
+                    dialog = if (f.taxAsPercent) "taxPercent" else "tax"
+                }
+                Segmented(listOf("Betrag", "Prozent"), if (f.taxAsPercent) 1 else 0) { i ->
+                    when {
+                        i == 0 -> vm.setFees { it.copy(taxAsPercent = false) }
+                        !f.taxAsPercent -> dialog = "taxPercent"
+                    }
+                }
                 Segmented(listOf("In Preisen enthalten", "Kommt obendrauf"), if (f.taxIncluded) 0 else 1) { i -> vm.setFees { it.copy(taxIncluded = i == 0) } }
-                Hint(if (f.taxIncluded) "Wird bei jeder Person anteilig ausgewiesen." else "Wird anteilig auf alle aufgeschlagen (z. B. USA).")
+                Hint(when {
+                    f.taxAsPercent && f.taxRatePercent != null && f.taxIncluded ->
+                        "${Money.percent(f.taxRatePercent)} % stecken schon im Betrag jeder Person und werden dort als „davon MwSt.“ ausgewiesen."
+                    f.taxAsPercent && f.taxRatePercent != null ->
+                        "${Money.percent(f.taxRatePercent)} % kommen auf den Betrag jeder Person (Positionen + Service) obendrauf."
+                    f.taxIncluded -> "Wird bei jeder Person anteilig ausgewiesen."
+                    else -> "Wird anteilig auf alle aufgeschlagen (z. B. USA)."
+                })
             }
             AppCard {
                 Header("Trinkgeld", Money.format(res.tipCents)) { dialog = "tip" }
@@ -110,7 +127,11 @@ fun FeesScreen(state: UiState, vm: MainViewModel) {
         "servicePercent" -> PercentDialog("Servicegebühr in Prozent", f.servicePercent, { dialog = null }) { p ->
             vm.setFees { it.copy(servicePercent = p, serviceAsPercent = p != null) }; dialog = null
         }
-        "tax" -> MoneyDialog("Mehrwertsteuer", f.taxCents, { dialog = null }) { v -> vm.setFees { it.copy(taxCents = v ?: 0) }; dialog = null }
+        "tax" -> MoneyDialog("Mehrwertsteuer", f.taxCents, { dialog = null }) { v -> vm.setFees { it.copy(taxCents = v ?: 0, taxAsPercent = false) }; dialog = null }
+        "taxPercent" -> PercentDialog("Mehrwertsteuer in Prozent", f.taxRatePercent, { dialog = null },
+            "Wird auf den Betrag jeder Person gerechnet (Positionen + Service).") { p ->
+            vm.setFees { it.copy(taxRatePercent = p ?: it.taxRatePercent, taxAsPercent = p != null) }; dialog = null
+        }
         "tip" -> MoneyDialog("Trinkgeld (Betrag)", f.tipCents, { dialog = null }) { v -> vm.setFees { it.copy(tipCents = v ?: 0, tipPercent = 0.0) }; dialog = null }
         "discount" -> MoneyDialog("Rabatt auf alles", f.discountCents, { dialog = null }) { v -> vm.setFees { it.copy(discountCents = kotlin.math.abs(v ?: 0)) }; dialog = null }
     }
@@ -126,7 +147,10 @@ private fun Header(title: String, value: String, onEdit: () -> Unit) {
 
 /** Eingabe eines Prozentsatzes, z. B. „10“ oder „12,5“. Leer = kein Prozent. */
 @Composable
-private fun PercentDialog(title: String, value: Double?, onDismiss: () -> Unit, onSave: (Double?) -> Unit) {
+private fun PercentDialog(
+    title: String, value: Double?, onDismiss: () -> Unit,
+    info: String = "Wird auf die Summe aller Positionen gerechnet.", onSave: (Double?) -> Unit,
+) {
     var text by rememberSaveable { mutableStateOf(value?.let { Money.percent(it) } ?: "") }
     val parsed = text.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it in 0.0..100.0 }
     AlertDialog(
@@ -136,7 +160,7 @@ private fun PercentDialog(title: String, value: Double?, onDismiss: () -> Unit, 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(text, { text = it }, singleLine = true, suffix = { Text("%") }, isError = text.isNotBlank() && parsed == null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-                Text("Wird auf die Summe aller Positionen gerechnet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(info, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = { TextButton(onClick = { if (text.isBlank() || parsed != null) onSave(parsed) }) { Text("Übernehmen") } },
