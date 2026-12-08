@@ -49,6 +49,8 @@ data class ParsedReceipt(
     val sumCheck: SumCheck,
     /** Summe laut Bon minus Summe der Positionen (nach Korrektur). */
     val differenceCents: Long,
+    /** Erkannte Währung (ISO-Code), z. B. "PLN". */
+    val currency: String = "EUR",
 ) {
     val itemsCents get() = items.sumOf { it.priceCents }
     val taxCents get() = taxes.sumOf { it.amountCents }
@@ -92,10 +94,23 @@ object ReceiptParser {
             })
         }
         return finish(merged.merchant, merged.items, merged.subtotalCents, totalsOf(merged), merged.serviceCents,
-            merged.servicePercent, merged.tipCents, merged.taxes)
+            merged.servicePercent, merged.tipCents, merged.taxes).copy(currency = best.currency)
     }
 
-    fun parsePass(pass: OcrPass): ParsedReceipt = parseRows(buildRows(pass))
+    fun parsePass(pass: OcrPass): ParsedReceipt = parseRows(buildRows(pass)).copy(currency = currencyOf(pass.words.map { it.text }))
+
+    private val currencyMarks = listOf(
+        "PLN" to listOf("pln", "zł", "zl"), "TRY" to listOf("tl", "try", "₺"), "USD" to listOf("usd", "$"),
+        "GBP" to listOf("gbp", "£"), "CHF" to listOf("chf"), "CZK" to listOf("czk", "kč"), "EUR" to listOf("eur", "€", "euro"),
+    )
+
+    /** Häufigste Währungsangabe auf dem Bon, sonst Euro. */
+    fun currencyOf(texts: List<String>): String {
+        val words = texts.flatMap { it.lowercase().split(Regex("[^\\p{L}$€£₺]+")) }.filter { it.isNotEmpty() } +
+            texts.flatMap { t -> t.filter { it in "$€£₺" }.map { it.toString() } }
+        return currencyMarks.maxByOrNull { (_, marks) -> words.count { it in marks } }
+            ?.takeIf { (_, marks) -> words.any { it in marks } }?.first ?: "EUR"
+    }
 
     /** Für Tests und manuelle Eingabe: fertige Textzeilen statt Wörtern mit Position. */
     fun parseLines(lines: List<String>): ParsedReceipt {
@@ -172,7 +187,7 @@ object ReceiptParser {
         val raw = mutableListOf<Token>()
         for (w in words) {
             val t = w.text
-            val m = Regex("""^(\d{1,3})([xX×*])$""").find(t) ?: Regex("""^([xX×*])(\d.*)$""").find(t)
+            val m = Regex("""^(\d{1,3})([xX×*])$""").find(t) ?: Regex("""^([xX×*"'“”])(\d.*)$""").find(t)
             if (m != null && t.length > 1) {
                 val mid = w.left + (w.right - w.left) * m.groupValues[1].length / t.length
                 raw += Token(m.groupValues[1], w.left, mid); raw += Token(m.groupValues[2], mid, w.right)
@@ -218,11 +233,13 @@ object ReceiptParser {
 
     private enum class Kind { NONE, TOTAL, SUBTOTAL, SERVICE, TIP, TAX, DISCOUNT, DEPOSIT, PAYMENT, IGNORE }
 
-    private val subtotalWords = listOf("zwischensumme", "zwsumme", "subtotal", "sub total", "ara toplam", "aratoplam", "zw summe", "suma czesciowa")
+    private val subtotalWords = listOf("zwischensumme", "zwsumme", "subtotal", "sub total", "ara toplam", "aratoplam", "zw summe", "suma czesciowa", "sprzedaz opod", "sprzedaz zwol", "sprzedaz opodatkowana")
     private val totalWords = listOf("summe", "gesamt", "total", "zu zahlen", "zuzahlen", "endbetrag", "toplam", "razem", "suma", "importe", "totale", "amount due", "balance due")
     private val serviceWords = listOf("service", "bedienung", "servis", "serwis", "coperto", "servizio", "gedeck")
     private val tipWords = listOf("trinkgeld", "gratuity", "bahsis", "napiwek", "mancia")
     private val tipShort = setOf("tip")
+    private val taxPhrases = listOf("suma ptu", "summe mwst", "summe ust", "mwst summe", "total tax", "total vat", "tax total", "vat total",
+        "toplam kdv", "kdv toplam", "suma vat")
     private val taxWords = listOf("mwst", "mehrwertsteuer", "umsatzsteuer", "steuer", "kdv", "netto", "brutto", "vat")
     private val taxShort = setOf("ust", "tax", "ptu", "iva", "vat")
     private val discountWords = listOf("rabatt", "nachlass", "discount", "indirim", "rabat", "gutschein", "coupon", "preisvorteil", "sconto", "ersparnis")
@@ -254,6 +271,7 @@ object ReceiptParser {
         fun hasWord(set: Set<String>) = words.any { it in set }
         return when {
             has(subtotalWords) -> Kind.SUBTOTAL
+            has(taxPhrases) -> Kind.TAX
             has(tipWords) || hasWord(tipShort) -> Kind.TIP
             has(serviceWords) && !has(ignoreWords) -> Kind.SERVICE
             has(depositWords) -> Kind.DEPOSIT
@@ -271,7 +289,9 @@ object ReceiptParser {
     private val qtyTimesRx = Regex("""^(\d{1,3})\s?[xX×*]\s+(.+)$""")
     private val qtyLeadRx = Regex("""^(\d{1,2})\s+(?=\p{L})(.+)$""")
     /** "2 x 0,65", "3 Stk x 1,29", "2 St. * 0,99 1,98" (Beträge sind hier schon als 0.65 normiert) */
-    private val unitRx = Regex("""^(\d{1,3})\s?(?:stk\.?|st\.?|stueck|stück|pcs)?\s?[xX×*]\s?(-?\d+\.\d{2})(?:\s?(?:€|eur)?\s?/?\s?(?:stk|st)?\.?)?(?:\s+(-?\d+\.\d{2}))?\s*[*A-Za-z]?$""", RegexOption.IGNORE_CASE)
+    private val unitRx = Regex("""^(\d{1,3})\s?(?:stk\.?|st\.?|stueck|stück|pcs|szt\.?|adet)?\s?[xX×*"'“”]\s?(-?\d+\.\d{2})(?:\s?(?:€|eur)?\s?/?\s?(?:stk|st)?\.?)?(?:\s+(-?\d+\.\d{2}))?\s*[*A-Za-z]?$""", RegexOption.IGNORE_CASE)
+    /** "WINO BIAŁE 1 szt *23,00" -> Menge 1, Name "WINO BIAŁE" */
+    private val unitTailRx = Regex("""\s+(\d{1,3})\s?(?:stk\.?|st\.?|szt\.?|adet|pcs)?\s?[xX×*"'“”]\s?-?\d+[.,]\d{2}$""", RegexOption.IGNORE_CASE)
     private val weightRx = Regex("""^\d+[.,]\d{1,3}\s?kg\b.*""", RegexOption.IGNORE_CASE)
 
     private class MutableItem(var name: String, var quantity: Int, var price: Long, var uncertain: Boolean, val notes: MutableList<String> = mutableListOf())
@@ -355,6 +375,7 @@ object ReceiptParser {
                         var qty = 1
                         qtyTimesRx.matchEntire(name)?.let { qty = it.groupValues[1].toInt(); name = it.groupValues[2] }
                             ?: qtyLeadRx.matchEntire(name)?.let { qty = it.groupValues[1].toInt(); name = it.groupValues[2] }
+                        unitTailRx.find(name)?.let { m -> qty = m.groupValues[1].toInt(); name = name.substring(0, m.range.first) }
                         if (pendingQty > 0) { qty = pendingQty; pendingQty = 0 }
                         val letters = name.count { it.isLetter() }
                         if (weightRx.matches(row.text) || letters < 2) {
@@ -432,6 +453,13 @@ object ReceiptParser {
         var items = itemsIn
         val taxes = taxesIn.distinctBy { it.ratePercent to it.amountCents }
             .groupBy { it.ratePercent }.map { (_, list) -> list.first() }
+            // "Summe MwSt" ohne Satz wiederholt nur die Einzelbeträge
+            .let { all ->
+                val rated = all.filter { it.ratePercent != null }
+                if (rated.isEmpty()) all else all.filter { t ->
+                    t.ratePercent != null || (t.amountCents != rated.sumOf { it.amountCents } && rated.none { it.amountCents == t.amountCents })
+                }
+            }
         val taxSum = taxes.sumOf { it.amountCents }
         val total = totalsIn.maxOrNull()
         var subtotal = subtotalIn ?: totalsIn.filter { it != total }.maxOrNull()

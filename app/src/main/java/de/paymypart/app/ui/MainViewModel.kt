@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.paymypart.app.logic.Fees
 import de.paymypart.app.logic.Item
+import de.paymypart.app.logic.Money
 import de.paymypart.app.logic.ParsedReceipt
 import de.paymypart.app.logic.Person
 import de.paymypart.app.logic.Receipt
@@ -79,6 +80,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(scanning = false, scanError = "Auf dem Foto wurden keine Positionen gefunden. Bitte näher ran, gerade halten und für gutes Licht sorgen.") }
             return
         }
+        Money.currency = p.currency
         val items = p.items.map { Item(nextId++, it.name, it.priceCents, it.quantity, uncertain = it.uncertain, note = it.note) }
         val fees = Fees(
             serviceCents = p.serviceCents,

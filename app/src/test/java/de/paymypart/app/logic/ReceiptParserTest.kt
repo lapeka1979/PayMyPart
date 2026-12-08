@@ -193,4 +193,33 @@ class ReceiptParserTest {
         assertEquals(2, r.items.size)
         assertEquals(SumCheck.OK, r.sumCheck)
     }
+
+    @Test
+    fun polnischerParagonMitStueckpreis() {
+        // Echter Bon aus Warschau (Foto vom 08.12.2026)
+        val r = ReceiptParser.parseLines(listOf(
+            "Martyna Piątkowska MP IMEX",
+            "ul. Górczewska 228/54",
+            "01-460 Warszawa",
+            "NIP 7722322886 dok.: 9062",
+            "PARAGON FISKALNY",
+            "WINO CZERWONE",
+            "5 szt *23,00 | 115,00 A",
+            "WINO BIAŁE 1 szt *23,00 | 23,00 A",
+            "Sprzedaż opod. A | 138,00",
+            "PTU A 23,00% | 25,80",
+            "SUMA PTU | 25,80",
+            "SUMA PLN | 138,00",
+            "ROZLICZENIE PŁATNOSCI",
+            "Karta | 138,00 PLN",
+        ))
+        assertEquals(listOf("WINO CZERWONE", "WINO BIAŁE"), r.items.map { it.name })
+        assertEquals(listOf(5, 1), r.items.map { it.quantity })
+        assertEquals(listOf(11500L, 2300L), r.items.map { it.priceCents })
+        assertEquals(13800L, r.totalCents)
+        assertEquals(2580L, r.taxCents)
+        assertTrue(r.taxIncluded)
+        assertEquals("PLN", r.currency)
+        assertEquals(SumCheck.OK, r.sumCheck)
+    }
 }
