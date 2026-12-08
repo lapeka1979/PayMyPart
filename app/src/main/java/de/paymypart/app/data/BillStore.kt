@@ -6,44 +6,44 @@ import de.paymypart.app.logic.Fees
 import de.paymypart.app.logic.Item
 import de.paymypart.app.logic.Person
 import de.paymypart.app.logic.Receipt
+import de.paymypart.app.logic.SavedBill
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-
-/** Eine gespeicherte Rechnung mit allem, was zur Abrechnung gehört. */
-data class SavedBill(
-    val id: Long,
-    val createdAt: Long,
-    val currency: String,
-    val persons: List<Person>,
-    val receipt: Receipt,
-    val payerId: Int?,
-    /** Personen, die ihren Anteil schon bezahlt haben. */
-    val paid: Set<Int>,
-)
 
 /** Speichert die Rechnungen als JSON-Datei im App-Speicher. */
 class BillStore(context: Context) {
     private val file = File(context.filesDir, "rechnungen.json")
 
-    fun load(): List<SavedBill> = runCatching {
-        if (!file.exists()) return emptyList()
-        val arr = JSONArray(file.readText())
-        (0 until arr.length()).mapNotNull { runCatching { bill(arr.getJSONObject(it)) }.getOrNull() }
-    }.getOrDefault(emptyList()).sortedByDescending { it.createdAt }
+    val photoDir = File(context.filesDir, "bons").apply { mkdirs() }
 
+    fun load(): List<SavedBill> = runCatching { if (file.exists()) fromJson(file.readText()) else emptyList() }.getOrDefault(emptyList())
+
+    @Synchronized
     fun save(bills: List<SavedBill>) {
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        tmp.writeText(toJson(bills))
+        tmp.renameTo(file)
+    }
+
+    /** Für Backup: alle Rechnungen als JSON-Text. */
+    fun toJson(bills: List<SavedBill>): String {
         val arr = JSONArray()
         bills.forEach { arr.put(json(it)) }
-        val tmp = File(file.parentFile, file.name + ".tmp")
-        tmp.writeText(arr.toString())
-        tmp.renameTo(file)
+        return arr.toString(1)
+    }
+
+    fun fromJson(text: String): List<SavedBill> {
+        val arr = JSONArray(text)
+        return (0 until arr.length()).mapNotNull { runCatching { bill(arr.getJSONObject(it)) }.getOrNull() }.sortedByDescending { it.createdAt }
     }
 
     private fun json(b: SavedBill) = JSONObject().apply {
         put("id", b.id); put("createdAt", b.createdAt); put("currency", b.currency)
         put("payerId", b.payerId ?: -1)
         put("paid", JSONArray(b.paid.toList()))
+        put("group", b.group ?: ""); put("eurRate", b.eurRate ?: -1.0)
+        put("photos", JSONArray(b.photos))
         put("persons", JSONArray().apply { b.persons.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("color", it.colorIndex)) } })
         put("merchant", b.receipt.merchant)
         put("printedTotal", b.receipt.printedTotalCents ?: Long.MIN_VALUE)
@@ -82,6 +82,9 @@ class BillStore(context: Context) {
             o.getLong("id"), o.getLong("createdAt"), o.getString("currency"), persons,
             Receipt(o.getString("merchant"), items, fees, o.getLong("printedTotal").takeIf { it != Long.MIN_VALUE }),
             o.getInt("payerId").takeIf { it >= 0 }, paid,
+            group = o.optString("group").ifBlank { null },
+            eurRate = o.optDouble("eurRate", -1.0).takeIf { it > 0 },
+            photos = o.optJSONArray("photos")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
         )
     }
 }

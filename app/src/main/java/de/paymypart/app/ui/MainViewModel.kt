@@ -6,7 +6,10 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import de.paymypart.app.data.BillStore
-import de.paymypart.app.data.SavedBill
+import de.paymypart.app.data.Rates
+import de.paymypart.app.logic.SavedBill
+import kotlinx.coroutines.Dispatchers
+import java.io.File
 import de.paymypart.app.logic.Fees
 import de.paymypart.app.logic.Item
 import de.paymypart.app.logic.Money
@@ -22,8 +25,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-enum class Screen { START, ITEMS, PEOPLE, ASSIGN, FEES, RESULT }
+enum class Screen { START, ITEMS, PEOPLE, ASSIGN, FEES, RESULT, BILLS, BALANCE }
 
 data class UiState(
     val screen: Screen = Screen.START,
@@ -45,7 +49,15 @@ data class UiState(
     val createdAt: Long = 0,
     /** Personen, die ihren Anteil schon bezahlt haben. */
     val paid: Set<Int> = emptySet(),
+    /** Gruppe der aktuellen Rechnung (bleibt für die nächste Rechnung erhalten). */
+    val group: String? = null,
+    val eurRate: Double? = null,
+    /** Gespeicherte Bon-Fotos der aktuellen Rechnung. */
+    val photos: List<String> = emptyList(),
+    /** Kurze Meldung, z. B. nach Backup. */
+    val message: String? = null,
 ) {
+    val groups: List<String> get() = bills.mapNotNull { it.group }.distinct().sorted()
     val result: SplitResult get() = SplitCalculator.calculate(persons, receipt)
     val openItems get() = receipt.items.count { it.shares.isEmpty() && it.priceCents != 0L }
 }
@@ -70,11 +82,70 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             Screen.ASSIGN -> Screen.PEOPLE
             Screen.FEES -> Screen.ASSIGN
             Screen.RESULT -> Screen.FEES
+            Screen.BILLS, Screen.BALANCE -> Screen.START
         }
         it.copy(screen = prev)
     }
 
-    fun newBill() = _state.update { UiState(recentNames = it.recentNames, persons = it.persons, bills = it.bills, screen = Screen.START) }
+    fun newBill() = _state.update { UiState(recentNames = it.recentNames, persons = it.persons, bills = it.bills, group = it.group, screen = Screen.START) }
+
+    init {
+        // Fehlende Kurse nachholen (z. B. wenn beim Speichern kein Internet da war)
+        _state.value.bills.filter { it.rateToEur == null }.take(20).forEach { fetchRate(it.id, it.currency, it.createdAt) }
+    }
+
+    private fun saveAll(bills: List<SavedBill>) {
+        viewModelScope.launch(Dispatchers.IO) { runCatching { store.save(bills) } }
+    }
+
+    private fun fetchRate(id: Long, currency: String, time: Long) {
+        if (currency == "EUR") return
+        viewModelScope.launch {
+            val rate = Rates.eurRate(currency, time) ?: return@launch
+            _state.update { s ->
+                s.copy(bills = s.bills.map { if (it.id == id) it.copy(eurRate = rate) else it },
+                    eurRate = if (s.billId == id) rate else s.eurRate)
+            }
+            saveAll(_state.value.bills)
+        }
+    }
+
+    fun setGroup(name: String?) {
+        _state.update { it.copy(group = name?.trim()?.ifBlank { null }) }
+        persist()
+    }
+
+    /** Alle offenen Anteile dieser Rechnungen als bezahlt markieren. */
+    fun settle(ids: Set<Long>) {
+        val bills = _state.value.bills.map { b ->
+            if (b.id in ids && b.payerId != null) b.copy(paid = b.persons.map { it.id }.filter { it != b.payerId }.toSet()) else b
+        }
+        _state.update { s -> s.copy(bills = bills, paid = bills.firstOrNull { it.id == s.billId }?.paid ?: s.paid) }
+        saveAll(bills)
+    }
+
+    fun exportBackup(uri: Uri) = viewModelScope.launch(Dispatchers.IO) {
+        val ok = runCatching {
+            getApplication<Application>().contentResolver.openOutputStream(uri, "wt")!!.use { it.write(store.toJson(_state.value.bills).toByteArray()) }
+        }.isSuccess
+        _state.update { it.copy(message = if (ok) "Backup gespeichert (${it.bills.size} Rechnungen, ohne Fotos)." else "Backup konnte nicht gespeichert werden.") }
+    }
+
+    fun importBackup(uri: Uri) = viewModelScope.launch(Dispatchers.IO) {
+        val loaded = runCatching {
+            getApplication<Application>().contentResolver.openInputStream(uri)!!.use { store.fromJson(it.bufferedReader().readText()) }
+        }.getOrNull()
+        if (loaded == null) { _state.update { it.copy(message = "Die Datei ist kein gültiges PayMyPart-Backup.") }; return@launch }
+        val known = _state.value.bills.map { it.id }.toSet()
+        val added = loaded.filter { it.id !in known }.map { it.copy(photos = emptyList()) }
+        val bills = (_state.value.bills + added).sortedByDescending { it.createdAt }
+        _state.update { it.copy(bills = bills, message = "${added.size} Rechnungen aus dem Backup übernommen.") }
+        saveAll(bills)
+    }
+
+    fun clearMessage() = _state.update { it.copy(message = null) }
+
+    fun photoFile(name: String) = File(store.photoDir, name)
 
     // ---------- Gespeicherte Rechnungen ----------
 
@@ -84,10 +155,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (s.receipt.items.isEmpty()) return
         val id = s.billId ?: System.currentTimeMillis()
         val created = if (s.createdAt > 0) s.createdAt else System.currentTimeMillis()
-        val bill = SavedBill(id, created, Money.currency, s.persons, s.receipt, s.payerId, s.paid)
+        val bill = SavedBill(id, created, Money.currency, s.persons, s.receipt, s.payerId, s.paid, s.group, s.eurRate, s.photos)
         val bills = (listOf(bill) + s.bills.filterNot { it.id == id }).sortedByDescending { it.createdAt }
         _state.update { it.copy(billId = id, createdAt = created, bills = bills) }
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { store.save(bills) } }
+        saveAll(bills)
+        if (bill.rateToEur == null) fetchRate(id, bill.currency, created)
     }
 
     fun openBill(b: SavedBill) {
@@ -95,14 +167,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         nextId = maxOf(nextId, (b.receipt.items.maxOfOrNull { it.id } ?: 0) + 1)
         _state.update {
             it.copy(screen = Screen.RESULT, persons = b.persons, receipt = b.receipt, payerId = b.payerId, paid = b.paid,
+                group = b.group, eurRate = b.eurRate, photos = b.photos,
                 billId = b.id, createdAt = b.createdAt, quickPersonId = null, sumCheck = recheck(b.receipt), scanError = null)
         }
     }
 
     fun deleteBill(id: Long) {
+        _state.value.bills.firstOrNull { it.id == id }?.photos?.forEach { runCatching { photoFile(it).delete() } }
         val bills = _state.value.bills.filterNot { it.id == id }
         _state.update { if (it.billId == id) it.copy(bills = bills, billId = null, createdAt = 0) else it.copy(bills = bills) }
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { store.save(bills) } }
+        saveAll(bills)
     }
 
     fun togglePaid(personId: Int) {
@@ -116,13 +190,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (uris.isEmpty()) return
         _state.update { it.copy(scanning = true, scanError = null) }
         viewModelScope.launch {
+            val photos = withContext(Dispatchers.IO) { copyPhotos(uris) }
             runCatching { ReceiptParser.parse(ReceiptScanner.read(getApplication(), uris)) }
-                .onSuccess { applyParsed(it) }
+                .onSuccess { applyParsed(it, photos) }
                 .onFailure { e -> _state.update { it.copy(scanning = false, scanError = "Der Bon konnte nicht gelesen werden (${e.message ?: "unbekannter Fehler"}).") } }
         }
     }
 
-    private fun applyParsed(p: ParsedReceipt) {
+    private fun copyPhotos(uris: List<Uri>): List<String> = uris.mapIndexedNotNull { i, uri ->
+        runCatching {
+            val name = "bon_${System.currentTimeMillis()}_$i.jpg"
+            getApplication<Application>().contentResolver.openInputStream(uri)!!.use { input -> photoFile(name).outputStream().use { input.copyTo(it) } }
+            name
+        }.getOrNull()
+    }
+
+    private fun applyParsed(p: ParsedReceipt, photos: List<String>) {
         if (p.items.isEmpty()) {
             _state.update { it.copy(scanning = false, scanError = "Auf dem Foto wurden keine Positionen gefunden. Bitte näher ran, gerade halten und für gutes Licht sorgen.") }
             return
@@ -140,6 +223,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 scanning = false, screen = Screen.ITEMS, billId = null, createdAt = 0, paid = emptySet(), payerId = null,
+                photos = photos, eurRate = null,
                 receipt = Receipt(p.merchant, items, fees, p.totalCents),
                 sumCheck = p.sumCheck, differenceCents = p.differenceCents,
             )
@@ -148,7 +232,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun startManual() = _state.update {
         it.copy(screen = Screen.ITEMS, receipt = Receipt(), sumCheck = SumCheck.UNKNOWN, scanError = null,
-            billId = null, createdAt = 0, paid = emptySet(), payerId = null)
+            billId = null, createdAt = 0, paid = emptySet(), payerId = null, photos = emptyList(), eurRate = null)
     }
 
     fun clearError() = _state.update { it.copy(scanError = null) }

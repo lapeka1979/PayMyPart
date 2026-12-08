@@ -26,6 +26,21 @@ import androidx.compose.material.icons.rounded.Receipt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import android.graphics.BitmapFactory
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextButton
@@ -54,6 +69,7 @@ import de.paymypart.app.logic.Money
 import de.paymypart.app.logic.PersonResult
 import de.paymypart.app.logic.SplitResult
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ResultScreen(state: UiState, vm: MainViewModel) {
     val res = state.result
@@ -61,6 +77,8 @@ fun ResultScreen(state: UiState, vm: MainViewModel) {
     val payer = state.persons.firstOrNull { it.id == state.payerId }
     var expanded by rememberSaveable { mutableStateOf<Int?>(null) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var groupDialog by rememberSaveable { mutableStateOf(false) }
+    var showPhoto by rememberSaveable { mutableStateOf(false) }
     val debtors = res.persons.filter { it.person.id != state.payerId && it.totalCents > 0 }
     val open = debtors.filter { it.person.id !in state.paid }
 
@@ -100,6 +118,9 @@ fun ResultScreen(state: UiState, vm: MainViewModel) {
                             res.discountCents.takeIf { it != 0L }?.let { "Rabatt −${Money.format(it)}" },
                         )
                         Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f))
+                        if (Money.currency != "EUR" && state.eurRate != null) Text(
+                            "≈ ${Money.format((res.grandTotalCents * state.eurRate).toLong(), currency = "EUR")} (Kurs am Tag der Rechnung)",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f))
                     }
                 }
             }
@@ -107,10 +128,11 @@ fun ResultScreen(state: UiState, vm: MainViewModel) {
                 Banner(Tone.WARN, "${res.unassigned.size} Positionen (${Money.format(res.unassigned.sumOf { it.priceCents })}) sind niemandem zugewiesen und fehlen.", Icons.Rounded.Warning,
                     Modifier.clickable { vm.go(Screen.ASSIGN) })
             }
-            item { SectionLabel("Bezahlt hat") }
             item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(state.persons, key = { it.id }) { p ->
+                AppCard(border = if (payer == null) MaterialTheme.colorScheme.secondary else null) {
+                    Text("Wer hat die Rechnung bezahlt?", style = MaterialTheme.typography.titleMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    state.persons.forEach { p ->
                         val on = p.id == state.payerId
                         Surface(
                             onClick = { vm.setPayer(if (on) null else p.id) }, shape = RoundedCornerShape(14.dp),
@@ -122,6 +144,13 @@ fun ResultScreen(state: UiState, vm: MainViewModel) {
                             }
                         }
                     }
+                    }
+                }
+            }
+            item {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SecondaryButton(state.group ?: "Gruppe wählen", { groupDialog = true }, Modifier.weight(1f), Icons.Rounded.Folder)
+                    if (state.photos.isNotEmpty()) SecondaryButton("Bon-Foto", { showPhoto = true }, Modifier.weight(1f), Icons.Rounded.Image)
                 }
             }
             item {
@@ -146,6 +175,8 @@ fun ResultScreen(state: UiState, vm: MainViewModel) {
             }
         }
     }
+    if (groupDialog) GroupDialog(state.group, state.groups, { groupDialog = false }) { vm.setGroup(it); groupDialog = false }
+    if (showPhoto) PhotoDialog(state.photos.map { vm.photoFile(it) }) { showPhoto = false }
     if (confirmDelete) DeleteDialog({ confirmDelete = false }) { confirmDelete = false; state.billId?.let { vm.deleteBill(it) }; vm.newBill() }
 }
 
@@ -196,6 +227,53 @@ private fun PersonCard(pr: PersonResult, payerName: String?, isPayer: Boolean, o
                     if (pr.roundingCents != 0L) Line("Rundung", Money.format(pr.roundingCents))
                     if (pr.taxIncludedCents != 0L) Line("davon MwSt.", Money.format(pr.taxIncludedCents))
                 }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GroupDialog(current: String?, groups: List<String>, onDismiss: () -> Unit, onSave: (String?) -> Unit) {
+    var text by rememberSaveable { mutableStateOf(current ?: "") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Gruppe") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Rechnungen einer Gruppe (z. B. Urlaub, WG) werden gemeinsam abgerechnet.", style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(text, { text = it }, placeholder = { Text("z. B. Warschau-Trip") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (groups.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    groups.forEach { g -> FilterChip(selected = g == text, onClick = { text = g }, label = { Text(g) }) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(text) }) { Text("Übernehmen") } },
+        dismissButton = { TextButton(onClick = { onSave(null) }) { Text("Keine Gruppe") } },
+    )
+}
+
+/** Bon-Fotos bildschirmfüllend, verkleinert geladen. */
+@Composable
+private fun PhotoDialog(files: List<java.io.File>, onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 56.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(files) { f ->
+                    val bmp = remember(f) {
+                        runCatching {
+                            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            BitmapFactory.decodeFile(f.path, o)
+                            var s = 1; while (maxOf(o.outWidth, o.outHeight) / s > 2000) s *= 2
+                            BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = s })?.asImageBitmap()
+                        }.getOrNull()
+                    }
+                    if (bmp != null) Image(bmp, contentDescription = "Bon-Foto", modifier = Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
+                    else Text("Foto nicht gefunden", color = Color.White, modifier = Modifier.padding(24.dp))
+                }
+            }
+            IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                Icon(Icons.Rounded.Close, contentDescription = "Schließen", tint = Color.White)
             }
         }
     }

@@ -52,7 +52,10 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
-import de.paymypart.app.data.SavedBill
+import de.paymypart.app.logic.SavedBill
+import de.paymypart.app.logic.Settlement
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.ReceiptLong
 import de.paymypart.app.logic.Money
 import de.paymypart.app.logic.SplitCalculator
 import java.text.SimpleDateFormat
@@ -130,8 +133,14 @@ fun StartScreen(state: UiState, vm: MainViewModel) {
             if (state.scanError != null) Banner(Tone.BAD, state.scanError, Icons.Rounded.ErrorOutline)
 
             if (state.bills.isNotEmpty()) {
-                SectionLabel("Gespeicherte Rechnungen")
-                state.bills.forEach { b -> BillRow(b) { vm.openBill(b) } }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ActionTile("Rechnungen", "${state.bills.size} gespeichert", Icons.Rounded.ReceiptLong, Modifier.weight(1f), true) { vm.go(Screen.BILLS) }
+                    val open = Settlement.balances(state.bills).net.values.filter { it > 0 }.sum()
+                    ActionTile("Salden", if (open > 0) "${Money.format(open, currency = "EUR")} offen" else "Alles beglichen", Icons.Rounded.AccountBalanceWallet,
+                        Modifier.weight(1f), true) { vm.go(Screen.BALANCE) }
+                }
+                SectionLabel("Zuletzt")
+                state.bills.take(3).forEach { b -> BillRow(b) { vm.openBill(b) } }
             }
 
             AppCard {
@@ -163,13 +172,14 @@ private fun ActionTile(title: String, text: String, icon: ImageVector, modifier:
 }
 
 @Composable
-private fun BillRow(b: SavedBill, onClick: () -> Unit) {
+fun BillRow(b: SavedBill, onClick: () -> Unit) {
     val res = SplitCalculator.calculate(b.persons, b.receipt)
     val debtors = res.persons.filter { it.person.id != b.payerId && it.totalCents > 0 }
     val open = debtors.filter { it.person.id !in b.paid }
     Surface(onClick = onClick, shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (b.group != null) Text(b.group.uppercase(), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 Text(b.receipt.merchant.ifBlank { "Rechnung" }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(dateFormat.format(Date(b.createdAt)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -179,6 +189,8 @@ private fun BillRow(b: SavedBill, onClick: () -> Unit) {
             }
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(Money.format(res.grandTotalCents, currency = b.currency), style = MaterialTheme.typography.titleMedium)
+                if (b.currency != "EUR" && b.eurRate != null) Text("≈ " + Money.format((res.grandTotalCents * b.eurRate).toLong(), currency = "EUR"),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 when {
                     b.payerId == null -> Pill("Zahler fehlt", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
                     open.isEmpty() -> Pill("Alles bezahlt", Status.ok.container, Status.ok.content)

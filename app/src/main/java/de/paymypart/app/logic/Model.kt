@@ -50,3 +50,24 @@ data class Receipt(
     /** Summe laut Bon, falls erkannt. Dient zur Kontrolle. */
     val printedTotalCents: Long? = null,
 )
+
+/** Eine gespeicherte Rechnung mit allem, was zur Abrechnung gehört. */
+data class SavedBill(
+    val id: Long,
+    val createdAt: Long,
+    val currency: String,
+    val persons: List<Person>,
+    val receipt: Receipt,
+    val payerId: Int?,
+    /** Personen, die ihren Anteil schon bezahlt haben. */
+    val paid: Set<Int>,
+    /** Gruppe, z. B. "Warschau-Trip" oder "WG". */
+    val group: String? = null,
+    /** Wert von 1 Einheit der Währung in Euro am Tag der Rechnung (null = noch unbekannt). */
+    val eurRate: Double? = null,
+    /** Dateinamen der gespeicherten Bon-Fotos. */
+    val photos: List<String> = emptyList(),
+) {
+    /** Kurs für Umrechnung in Euro; bei Euro immer 1. */
+    val rateToEur: Double? get() = if (currency == "EUR") 1.0 else eurRate
+}

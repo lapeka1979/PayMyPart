@@ -15,6 +15,8 @@ import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import de.paymypart.app.ui.AssignScreen
+import de.paymypart.app.ui.BalanceScreen
+import de.paymypart.app.ui.BillsScreen
 import de.paymypart.app.ui.FeesScreen
 import de.paymypart.app.ui.ItemsScreen
 import de.paymypart.app.ui.MainViewModel
@@ -36,7 +38,7 @@ class MainActivity : ComponentActivity() {
                 AnimatedContent(
                     targetState = state.screen,
                     transitionSpec = {
-                        val forward = targetState.ordinal > initialState.ordinal
+                        val forward = targetState.ordinal > initialState.ordinal && initialState.ordinal <= Screen.RESULT.ordinal
                         (slideInHorizontally { w -> if (forward) w / 4 else -w / 4 } + fadeIn()) togetherWith
                             (slideOutHorizontally { w -> if (forward) -w / 4 else w / 4 } + fadeOut())
                     },
@@ -49,6 +51,8 @@ class MainActivity : ComponentActivity() {
                         Screen.ASSIGN -> AssignScreen(state, vm)
                         Screen.FEES -> FeesScreen(state, vm)
                         Screen.RESULT -> ResultScreen(state, vm)
+                        Screen.BILLS -> BillsScreen(state, vm)
+                        Screen.BALANCE -> BalanceScreen(state, vm)
                     }
                 }
             }
