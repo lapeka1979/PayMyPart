@@ -1,0 +1,196 @@
+package de.paymypart.app.logic
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Zeilen im Format "links | rechts": rechts steht rechtsbündig in der Preisspalte. */
+class ReceiptParserTest {
+
+    @Test
+    fun restaurantMitServiceUndMwSt() {
+        val r = ReceiptParser.parseLines(listOf(
+            "TRATTORIA DA MARCO",
+            "Hauptstr. 12, 50667 Köln",
+            "Tisch 7 Kellner: Luigi",
+            "Pizza Margherita | 9,50",
+            "Spaghetti Carbonara | 12,90",
+            "Risotto ai Funghi | 13,50",
+            "Insalata Caprese | 8,40",
+            "Bruschetta | 6,90",
+            "Rotwein 0,75 l | 24,00",
+            "Wasser 0,75 l | 4,50",
+            "Tiramisu | 7,20",
+            "Zwischensumme | 86,90",
+            "Service 10 % | 8,69",
+            "GESAMT EUR | 95,59",
+            "inkl. MwSt 19 % | 15,26",
+            "Bar | 100,00",
+            "Rückgeld | 4,41",
+            "Vielen Dank für Ihren Besuch",
+        ))
+        assertEquals("TRATTORIA DA MARCO", r.merchant)
+        assertEquals(8, r.items.size)
+        assertEquals("Rotwein 0,75 l", r.items[5].name)
+        assertEquals(8690, r.itemsCents)
+        assertEquals(869, r.serviceCents)
+        assertEquals(10.0, r.servicePercent!!, 0.0)
+        assertEquals(9559L, r.totalCents)
+        assertEquals(1526, r.taxCents)
+        assertTrue(r.taxIncluded)
+        assertEquals(SumCheck.OK, r.sumCheck)
+    }
+
+    @Test
+    fun supermarktMitMengenPfandUndRabatt() {
+        val r = ReceiptParser.parseLines(listOf(
+            "REWE Markt GmbH",
+            "EUR",
+            "BANANE | 1,30 B",
+            "2 Stk x 0,65",
+            "COCA COLA 1L | 1,19 A",
+            "PFAND 0,25 | 0,25 A",
+            "BUTTER | 2,29 B",
+            "Rabatt | 0,50- B",
+            "3 x KIWI | 1,47 B",
+            "--------",
+            "SUMME | 6,00",
+            "Geg. Girocard | 6,00",
+            "Steuer % Netto Steuer Brutto",
+            "A 19% | 1,23 0,21 1,44",
+            "B 7% | 4,26 0,30 4,56",
+        ))
+        assertEquals(listOf("BANANE", "COCA COLA 1L", "BUTTER", "KIWI"), r.items.map { it.name })
+        assertEquals(2, r.items[0].quantity)
+        assertEquals(144L, r.items[1].priceCents)
+        assertEquals(179L, r.items[2].priceCents)
+        assertEquals(3, r.items[3].quantity)
+        assertEquals(SumCheck.OK, r.sumCheck)
+        assertEquals(51L, r.taxCents)
+        assertTrue(r.taxIncluded)
+    }
+
+    @Test
+    fun falschGeleseneZifferWirdKorrigiert() {
+        val r = ReceiptParser.parseLines(listOf(
+            "Café Central",
+            "Cappuccino | 3,80",
+            "Apfelkuchen | 4,50",
+            "Espresso | 2,40",
+            "Summe | 10,70",
+        ))
+        // 3,80 + 4,50 + 2,40 = 10,70 -> stimmt
+        assertEquals(SumCheck.OK, r.sumCheck)
+        val wrong = ReceiptParser.parseLines(listOf(
+            "Café Central",
+            "Cappuccino | 3,30",
+            "Apfelkuchen | 4,50",
+            "Espresso | 2,40",
+            "Summe | 10,70",
+        ))
+        assertEquals(SumCheck.CORRECTED, wrong.sumCheck)
+        assertEquals(380L, wrong.items[0].priceCents)
+        assertTrue(wrong.items[0].uncertain)
+        assertFalse(wrong.items[1].uncertain)
+    }
+
+    @Test
+    fun buchstabenStattZiffern() {
+        val r = ReceiptParser.parseLines(listOf(
+            "Imbiss",
+            "Döner | 7,5O",
+            "Ayran | l,80",
+            "Toplam | 9,30",
+        ))
+        assertEquals(listOf(750L, 180L), r.items.map { it.priceCents })
+        assertTrue(r.items.all { it.uncertain })
+        assertEquals(SumCheck.OK, r.sumCheck)
+    }
+
+    @Test
+    fun steuerKommtObendrauf() {
+        val r = ReceiptParser.parseLines(listOf(
+            "Joe's Diner",
+            "Cheeseburger | 12.50",
+            "Fries | 4.50",
+            "Soda | 3.00",
+            "Subtotal | 20.00",
+            "Tax 8.875% | 1.78",
+            "Total | 21.78",
+        ))
+        assertEquals(SumCheck.OK, r.sumCheck)
+        assertFalse(r.taxIncluded)
+        assertEquals(178, r.taxCents)
+    }
+
+    @Test
+    fun mengeVorneUndMehrzeiligerName() {
+        val r = ReceiptParser.parseLines(listOf(
+            "Gasthaus Zur Post",
+            "2 Kölsch 0,2 l | 4,60",
+            "Schnitzel Wiener Art",
+            "mit Pommes | 16,90",
+            "Gesamt | 21,50",
+        ))
+        assertEquals(2, r.items[0].quantity)
+        assertEquals("Kölsch 0,2 l", r.items[0].name)
+        assertEquals(2, r.items.size)
+        assertEquals(SumCheck.OK, r.sumCheck)
+    }
+
+    @Test
+    fun polnischerParagon() {
+        val r = ReceiptParser.parseLines(listOf(
+            "Restauracja Pod Lipą",
+            "NIP 123-456-78-90",
+            "Pierogi ruskie | 28,00 B",
+            "Żurek | 19,00 B",
+            "Piwo | 14,00 A",
+            "SUMA PLN | 61,00",
+            "Napiwek | 6,00",
+        ))
+        assertEquals(3, r.items.size)
+        assertEquals(SumCheck.OK, r.sumCheck)
+        assertEquals(600, r.tipCents)
+    }
+
+    @Test
+    fun schiefesFotoMitWoertern() {
+        // Zeilen fallen nach rechts um 6 Pixel je 100 Pixel ab
+        val slope = 0.06f
+        fun w(t: String, x: Int, row: Int) = OcrWord(t, x, (row * 50 + x * slope).toInt(), x + t.length * 12, (row * 50 + x * slope).toInt() + 24)
+        val words = listOf(
+            w("Pizza", 0, 0), w("Salami", 80, 0), w("11,50", 520, 0),
+            w("Cola", 0, 1), w("3,20", 532, 1),
+            w("Summe", 0, 2), w("14,70", 520, 2),
+        )
+        val r = ReceiptParser.parse(listOf(OcrPass(words, slope)))
+        assertEquals(listOf("Pizza Salami", "Cola"), r.items.map { it.name })
+        assertEquals(SumCheck.OK, r.sumCheck)
+    }
+
+    @Test
+    fun mehrereDurchgaengeBesterGewinnt() {
+        fun pass(price: String) = OcrPass(listOf(
+            OcrWord("Tee", 0, 0, 40, 24), OcrWord(price, 500, 0, 560, 24),
+            OcrWord("Kuchen", 0, 50, 80, 74), OcrWord("3,90", 500, 50, 560, 74),
+            OcrWord("Summe", 0, 100, 70, 124), OcrWord("6,80", 500, 100, 560, 124),
+        ))
+        val r = ReceiptParser.parse(listOf(pass("2,99"), pass("2,90")))
+        assertEquals(290L, r.items[0].priceCents)
+        assertEquals(SumCheck.OK, r.sumCheck)
+    }
+
+    @Test
+    fun schokoBarIstKeineZahlung() {
+        val r = ReceiptParser.parseLines(listOf(
+            "Kiosk",
+            "Schoko Bar | 1,20",
+            "Wasser | 0,90",
+            "Summe | 2,10",
+        ))
+        assertEquals(2, r.items.size)
+        assertEquals(SumCheck.OK, r.sumCheck)
+    }
+}

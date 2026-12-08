@@ -1,0 +1,6 @@
+<resources>
+    <color name="ic_launcher_background">#0F766E</color>
+    <style name="Theme.PayMyPart" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F5F6F8</item>
+    </style>
+</resources>

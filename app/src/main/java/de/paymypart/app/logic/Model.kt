@@ -1,0 +1,52 @@
+package de.paymypart.app.logic
+
+/** Eine Person am Tisch. [colorIndex] wählt die feste Farbe in der Oberfläche. */
+data class Person(val id: Int, val name: String, val colorIndex: Int)
+
+/**
+ * Eine Position auf dem Bon. [priceCents] ist der Gesamtpreis der Zeile (bei Menge 3 also alle drei zusammen)
+ * und kann negativ sein (z. B. Leergut).
+ */
+data class Item(
+    val id: Long,
+    val name: String,
+    val priceCents: Long,
+    val quantity: Int = 1,
+    /** Wer teilt sich die Position: Person-ID zu Gewicht (1 = gleicher Anteil). */
+    val shares: Map<Int, Int> = emptyMap(),
+    /** Die Erkennung war sich nicht sicher: bitte prüfen. */
+    val uncertain: Boolean = false,
+    /** Hinweis für die Anzeige, z. B. "inkl. Pfand 0,25 €" oder "automatisch korrigiert". */
+    val note: String? = null,
+)
+
+/** Wie ein Zuschlag (Service, Trinkgeld) auf die Personen verteilt wird. */
+enum class FeeMode { PROPORTIONAL, EQUAL, IGNORE }
+
+data class Fees(
+    /** Servicegebühr vom Bon. */
+    val serviceCents: Long = 0,
+    val servicePercent: Double? = null,
+    val serviceMode: FeeMode = FeeMode.PROPORTIONAL,
+    /** Mehrwertsteuer vom Bon (Summe aller Steuersätze). */
+    val taxCents: Long = 0,
+    /** Steuersatz, falls nur einer erkannt wurde (nur zur Anzeige). */
+    val taxRatePercent: Double? = null,
+    /** true: Steuer steckt schon in den Preisen (Deutschland). false: kommt obendrauf (z. B. USA). */
+    val taxIncluded: Boolean = true,
+    /** Trinkgeld in Prozent der Rechnung plus fester Betrag. */
+    val tipPercent: Double = 0.0,
+    val tipCents: Long = 0,
+    val tipMode: FeeMode = FeeMode.PROPORTIONAL,
+    /** Rabatt oder Gutschein auf die ganze Rechnung (positiver Betrag), wird anteilig abgezogen. */
+    val discountCents: Long = 0,
+)
+
+/** Ein Bon mit allem, was zur Abrechnung gehört. */
+data class Receipt(
+    val merchant: String = "",
+    val items: List<Item> = emptyList(),
+    val fees: Fees = Fees(),
+    /** Summe laut Bon, falls erkannt. Dient zur Kontrolle. */
+    val printedTotalCents: Long? = null,
+)

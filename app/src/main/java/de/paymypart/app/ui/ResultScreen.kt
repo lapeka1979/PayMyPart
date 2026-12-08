@@ -1,0 +1,190 @@
+package de.paymypart.app.ui
+
+import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Receipt
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import de.paymypart.app.logic.Money
+import de.paymypart.app.logic.PersonResult
+import de.paymypart.app.logic.SplitResult
+
+@Composable
+fun ResultScreen(state: UiState, vm: MainViewModel) {
+    val res = state.result
+    val context = LocalContext.current
+    val payer = state.persons.firstOrNull { it.id == state.payerId }
+    var expanded by rememberSaveable { mutableStateOf<Int?>(state.persons.firstOrNull()?.id) }
+
+    AppScaffold(
+        title = "Wer zahlt was?", subtitle = state.receipt.merchant.ifBlank { null }, step = 5, onBack = vm::back,
+        bottomBar = {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SecondaryButton("Neuer Bon", { vm.newBill() }, Modifier.weight(1f), Icons.Rounded.Receipt)
+                PrimaryButton("Teilen", {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, shareText(state, res))
+                    context.startActivity(Intent.createChooser(send, "Abrechnung teilen"))
+                }, Modifier.weight(1f), icon = Icons.Rounded.Share)
+            }
+        },
+    ) { pad ->
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = pad.calculateTopPadding() + 4.dp, bottom = pad.calculateBottomPadding() + 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(20.dp)) {
+                        Text("Gesamt", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f))
+                        Text(Money.format(res.grandTotalCents), style = MaterialTheme.typography.displaySmall, color = MaterialTheme.colorScheme.onPrimary)
+                        Spacer(Modifier.height(4.dp))
+                        val parts = listOfNotNull(
+                            "Positionen ${Money.format(res.itemsCents)}",
+                            res.serviceCents.takeIf { it != 0L }?.let { "Service ${Money.format(it)}" },
+                            res.taxAddedCents.takeIf { it != 0L }?.let { "Steuer ${Money.format(it)}" },
+                            res.tipCents.takeIf { it != 0L }?.let { "Trinkgeld ${Money.format(it)}" },
+                            res.discountCents.takeIf { it != 0L }?.let { "Rabatt −${Money.format(it)}" },
+                        )
+                        Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f))
+                    }
+                }
+            }
+            if (res.unassigned.isNotEmpty()) item {
+                Banner(Tone.WARN, "${res.unassigned.size} Positionen (${Money.format(res.unassigned.sumOf { it.priceCents })}) sind niemandem zugewiesen und fehlen.", Icons.Rounded.Warning,
+                    Modifier.clickable { vm.go(Screen.ASSIGN) })
+            }
+            item { SectionLabel("Bezahlt hat") }
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(state.persons, key = { it.id }) { p ->
+                        val on = p.id == state.payerId
+                        Surface(
+                            onClick = { vm.setPayer(if (on) null else p.id) }, shape = RoundedCornerShape(14.dp),
+                            color = if (on) personColor(p.colorIndex).copy(alpha = 0.14f) else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(if (on) 2.dp else 1.dp, if (on) personColor(p.colorIndex) else MaterialTheme.colorScheme.outlineVariant),
+                        ) {
+                            Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Avatar(p, 28.dp); Spacer(Modifier.width(8.dp)); Text(p.name, style = MaterialTheme.typography.titleSmall)
+                            }
+                        }
+                    }
+                }
+            }
+            item { SectionLabel("Anteile") }
+            items(res.persons, key = { it.person.id }) { pr ->
+                PersonCard(pr, payerName = payer?.name, isPayer = pr.person.id == payer?.id, open = expanded == pr.person.id) {
+                    expanded = if (expanded == pr.person.id) null else pr.person.id
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                    Text("Summe aller Anteile", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                    Text(Money.format(res.persons.sumOf { it.totalCents }), style = MaterialTheme.typography.titleSmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PersonCard(pr: PersonResult, payerName: String?, isPayer: Boolean, open: Boolean, onToggle: () -> Unit) {
+    val color = personColor(pr.person.colorIndex)
+    Surface(
+        shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface,
+        border = if (open) BorderStroke(2.dp, color) else null, onClick = onToggle,
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Avatar(pr.person)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(pr.person.name, style = MaterialTheme.typography.titleMedium)
+                    val sub = when {
+                        isPayer -> "hat bezahlt"
+                        payerName != null && pr.totalCents > 0 -> "schuldet $payerName"
+                        else -> "${pr.lines.size} Positionen"
+                    }
+                    Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(Money.format(pr.totalCents), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            AnimatedVisibility(open) {
+                Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(Modifier.height(2.dp))
+                    pr.lines.forEach { Line(it.itemName + (it.divisor?.let { d -> " ($d)" } ?: ""), Money.format(it.cents)) }
+                    if (pr.serviceCents != 0L) Line("Service", Money.format(pr.serviceCents), MaterialTheme.colorScheme.secondary)
+                    if (pr.taxAddedCents != 0L) Line("Steuer", Money.format(pr.taxAddedCents), MaterialTheme.colorScheme.secondary)
+                    if (pr.tipCents != 0L) Line("Trinkgeld", Money.format(pr.tipCents), MaterialTheme.colorScheme.secondary)
+                    if (pr.discountCents != 0L) Line("Rabatt", "−" + Money.format(pr.discountCents), MaterialTheme.colorScheme.secondary)
+                    if (pr.roundingCents != 0L) Line("Rundung", Money.format(pr.roundingCents))
+                    if (pr.taxIncludedCents != 0L) Line("davon MwSt.", Money.format(pr.taxIncludedCents))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Line(label: String, value: String, color: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+    Row(Modifier.fillMaxWidth()) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = color, modifier = Modifier.weight(1f))
+        Text(value, style = MaterialTheme.typography.bodyMedium, color = color)
+    }
+}
+
+private fun shareText(state: UiState, res: SplitResult): String = buildString {
+    val payer = state.persons.firstOrNull { it.id == state.payerId }
+    appendLine("🧾 ${state.receipt.merchant.ifBlank { "Rechnung" }}: ${Money.format(res.grandTotalCents)}")
+    appendLine()
+    res.persons.forEach { pr ->
+        val who = if (payer != null && pr.person.id != payer.id) " → an ${payer.name}" else if (pr.person.id == payer?.id) " (hat bezahlt)" else ""
+        appendLine("${pr.person.name}: ${Money.format(pr.totalCents)}$who")
+        pr.lines.forEach { appendLine("  · ${it.itemName}${it.divisor?.let { d -> " ($d)" } ?: ""} ${Money.format(it.cents)}") }
+        if (pr.serviceCents != 0L) appendLine("  · Service ${Money.format(pr.serviceCents)}")
+        if (pr.taxAddedCents != 0L) appendLine("  · Steuer ${Money.format(pr.taxAddedCents)}")
+        if (pr.tipCents != 0L) appendLine("  · Trinkgeld ${Money.format(pr.tipCents)}")
+        if (pr.discountCents != 0L) appendLine("  · Rabatt −${Money.format(pr.discountCents)}")
+    }
+    appendLine()
+    append("Erstellt mit PayMyPart")
+}
