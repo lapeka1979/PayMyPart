@@ -142,7 +142,8 @@ object ReceiptParser {
 
     // ---------- Zeilen bilden ----------
 
-    private data class Token(val text: String, val left: Int, val right: Int, val amount: Long? = null, val fixed: Boolean = false, val percent: Boolean = false)
+    private data class Token(val text: String, val left: Int, val right: Int, val amount: Long? = null, val fixed: Boolean = false, val percent: Boolean = false,
+        val h: Int = 1, /** Steuerkennzeichen hinter dem Preis, z. B. B in "18,00B" */ val code: Char? = null)
 
     private class Row(val tokens: List<Token>, val y: Float, val minX: Int, val maxX: Int) {
         val text = tokens.joinToString(" ") { it.text }
@@ -177,7 +178,7 @@ object ReceiptParser {
         return Rows(rows, minX, (maxX - minX).coerceAtLeast(1))
     }
 
-    private val amountRx = Regex("""^(-)?(?:€|EUR)?(\d{1,3}(?:\.\d{3})+|\d{1,6})[.,](\d{2})(-)?(?:€|EUR)?[*A-Za-z]?$""")
+    private val amountRx = Regex("""^(-)?(?:€|EUR)?(\d{1,3}(?:\.\d{3})+|\d{1,6})[.,](\d{2})(-)?(?:€|EUR)?([*A-Za-z])?$""")
     private val percentRx = Regex("""(\d{1,2}(?:[.,]\d{1,2})?)\s?%""")
     private val ocrDigits = mapOf('O' to '0', 'o' to '0', 'D' to '0', 'Q' to '0', 'l' to '1', 'I' to '1', 'i' to '1', '|' to '1',
         'S' to '5', 's' to '5', 'B' to '8', 'Z' to '2', 'z' to '2', 'G' to '6', 'b' to '6')
@@ -190,8 +191,8 @@ object ReceiptParser {
             val m = Regex("""^(\d{1,3})([xX×*])$""").find(t) ?: Regex("""^([xX×*"'“”])(\d.*)$""").find(t)
             if (m != null && t.length > 1) {
                 val mid = w.left + (w.right - w.left) * m.groupValues[1].length / t.length
-                raw += Token(m.groupValues[1], w.left, mid); raw += Token(m.groupValues[2], mid, w.right)
-            } else raw += Token(t, w.left, w.right)
+                raw += Token(m.groupValues[1], w.left, mid, h = w.height); raw += Token(m.groupValues[2], mid, w.right, h = w.height)
+            } else raw += Token(t, w.left, w.right, h = w.height)
         }
         val joined = mutableListOf<Token>()
         var i = 0
@@ -201,14 +202,15 @@ object ReceiptParser {
                 (a.text.matches(Regex("""-?\d{1,6}[.,]""")) && b.text.matches(Regex("""\d{2}.?"""))) ||
                 (a.text.matches(Regex("""-?\d{1,6}""")) && b.text.matches(Regex("""[.,]\d{2}.?"""))) ||
                 (a.text == "-" && b.text.matches(Regex("""\d.*"""))))
-            if (glue) { joined += Token(a.text + b!!.text, a.left, b.right); i += 2 } else { joined += a; i++ }
+            if (glue) { joined += Token(a.text + b!!.text, a.left, b.right, h = maxOf(a.h, b.h)); i += 2 } else { joined += a; i++ }
         }
         // 2. Beträge erkennen, auch mit typischen Lesefehlern (O statt 0, l statt 1 ...)
         return joined.mapIndexed { idx, t ->
             val next = joined.getOrNull(idx + 1)?.text
             if (t.text.endsWith("%") || next?.startsWith("%") == true) return@mapIndexed t.copy(percent = true)
+            val nextCode = next?.takeIf { it.matches(Regex("[A-G]")) }?.single()
             val direct = amountOf(t.text)
-            if (direct != null) return@mapIndexed t.copy(amount = direct)
+            if (direct != null) return@mapIndexed t.copy(amount = direct, code = codeOf(t.text) ?: nextCode)
             val digits = t.text.count { it.isDigit() }
             if (digits >= 2) {
                 val fixedText = t.text.mapIndexed { k, c ->
@@ -216,11 +218,13 @@ object ReceiptParser {
                     if (k == t.text.lastIndex && c.isLetter() && t.text.length > 4) c else ocrDigits[c] ?: c
                 }.joinToString("")
                 val fixed = amountOf(fixedText)
-                if (fixed != null) return@mapIndexed t.copy(amount = fixed, fixed = true)
+                if (fixed != null) return@mapIndexed t.copy(amount = fixed, fixed = true, code = codeOf(fixedText) ?: nextCode)
             }
             t
         }
     }
+
+    private fun codeOf(text: String): Char? = amountRx.matchEntire(text)?.groupValues?.get(5)?.firstOrNull()?.takeIf { it.isLetter() }?.uppercaseChar()
 
     private fun amountOf(text: String): Long? {
         val m = amountRx.matchEntire(text) ?: return null
@@ -292,9 +296,11 @@ object ReceiptParser {
     private val unitRx = Regex("""^(\d{1,3})\s?(?:stk\.?|st\.?|stueck|stück|pcs|szt\.?|adet)?\s?[xX×*"'“”]\s?(-?\d+\.\d{2})(?:\s?(?:€|eur)?\s?/?\s?(?:stk|st)?\.?)?(?:\s+(-?\d+\.\d{2}))?\s*[*A-Za-z]?$""", RegexOption.IGNORE_CASE)
     /** "WINO BIAŁE 1 szt *23,00" -> Menge 1, Name "WINO BIAŁE" */
     private val unitTailRx = Regex("""\s+(\d{1,3})\s?(?:stk\.?|st\.?|szt\.?|adet|pcs)?\s?[xX×*"'“”]\s?-?\d+[.,]\d{2}$""", RegexOption.IGNORE_CASE)
+    /** "PATELNIA 1 x" oder "PLACEK GULASZ 1 52,99" (das x wurde nicht gelesen) */
+    private val qtyTailRx = Regex("""\s+(\d{1,3})(?:\s?[xX×*"'“”]|\s+-?\d+[.,]\d{2})$""")
     private val weightRx = Regex("""^\d+[.,]\d{1,3}\s?kg\b.*""", RegexOption.IGNORE_CASE)
 
-    private class MutableItem(var name: String, var quantity: Int, var price: Long, var uncertain: Boolean, val notes: MutableList<String> = mutableListOf())
+    private class MutableItem(var name: String, var quantity: Int, var price: Long, var uncertain: Boolean, val notes: MutableList<String> = mutableListOf(), var code: Char? = null)
 
     private fun parseRows(r: Rows): ParsedReceipt {
         val rows = r.rows
@@ -375,7 +381,7 @@ object ReceiptParser {
                         var qty = 1
                         qtyTimesRx.matchEntire(name)?.let { qty = it.groupValues[1].toInt(); name = it.groupValues[2] }
                             ?: qtyLeadRx.matchEntire(name)?.let { qty = it.groupValues[1].toInt(); name = it.groupValues[2] }
-                        unitTailRx.find(name)?.let { m -> qty = m.groupValues[1].toInt(); name = name.substring(0, m.range.first) }
+                        (unitTailRx.find(name) ?: qtyTailRx.find(name))?.let { m -> qty = m.groupValues[1].toInt(); name = name.substring(0, m.range.first) }
                         if (pendingQty > 0) { qty = pendingQty; pendingQty = 0 }
                         val letters = name.count { it.isLetter() }
                         if (weightRx.matches(row.text) || letters < 2) {
@@ -388,19 +394,23 @@ object ReceiptParser {
                             } else name = "Position"
                         }
                         if (pendingName != null && idx - pendingIndex == 1 && letters in 2..3 && pendingName!!.length > name.length) name = pendingName!!
-                        items += MutableItem(name.trim(), qty, priceCents, price.fixed || name == "Position")
+                        items += MutableItem(name.trim(), qty, priceCents, price.fixed || name == "Position", code = price.code)
                         pendingName = null
                         section = 1
                     } else {
                         val text = cleanName(row)
                         if (text.count { it.isLetter() } >= 2) {
-                            if (section == 0 && merchant.isBlank() && row.amounts.isEmpty() && text.count { it.isLetter() } >= 3) merchant = text
+                            if (section == 0 && merchant.isBlank() && row.amounts.isEmpty() && text.count { it.isLetter() } >= 3) merchant = title(row)
                             pendingName = text; pendingIndex = idx
                         }
                     }
                 }
             }
         }
+        // Steuergruppe vor dem Namen ("BBARSZCZ" bei Preis "18,00B"): nur wenn das bei fast allen Positionen so ist
+        fun prefixed(i: MutableItem) = i.code != null && i.name.length > 3 && i.name[0] == i.code && (i.name[1].isUpperCase() || i.name[1].isDigit())
+        val coded = items.filter { it.code != null }
+        if (coded.size >= 3 && coded.count(::prefixed) >= coded.size * 0.8) items.filter(::prefixed).forEach { it.name = it.name.substring(1) }
         return finish(merchant, items.map { ParsedItem(it.name, it.quantity, it.price, it.uncertain, it.notes.joinToString(", ").ifBlank { null }) },
             subtotal, totals, service, servicePercent, tip, taxes)
     }
@@ -418,6 +428,18 @@ object ReceiptParser {
             .replace(Regex("""(€|EUR)"""), "")
             .replace(Regex("""^[\s.:\-*]+|[\s.:\-*]+$"""), "")
             .trim()
+    }
+
+    /** Überschrift: nur Wörter in großer Schrift, eng stehende Teile ("Restaur" "acj a") zusammengefügt. */
+    private fun title(row: Row): String {
+        val maxH = row.tokens.maxOf { it.h }
+        val big = row.tokens.filter { it.h >= maxH * 0.75 }
+        val sb = StringBuilder()
+        big.forEachIndexed { i, t ->
+            if (i > 0 && t.left - big[i - 1].right > maxH * 0.3) sb.append(' ')
+            sb.append(t.text)
+        }
+        return sb.toString().replace(Regex("""^[^\p{L}\d]+|[^\p{L}\d.)]+$"""), "").trim()
     }
 
     private fun parseTax(row: Row): TaxInfo? {

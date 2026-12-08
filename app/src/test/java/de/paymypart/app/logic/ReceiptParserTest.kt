@@ -222,4 +222,30 @@ class ReceiptParserTest {
         assertEquals("PLN", r.currency)
         assertEquals(SumCheck.OK, r.sumCheck)
     }
+
+    @Test
+    fun steuergruppeVorDemNamenUndMengenreste() {
+        // Restauracja Zapiecek, Warschau (Foto vom 08.12.2026)
+        val r = ReceiptParser.parseLines(listOf(
+            "Restauracja Zapiecek",
+            "PARAGON FISKALNY",
+            "BPATELNIA TRADYCYJNA 1 x38,99 | 38,99B",
+            "BBARSZCZ KUBEK 1 x18,00 | 18,00B",
+            "BPLACEK GULASZ 1 52,99 | 52,99B",
+            "AGRZANIEC.. 1 x32,99 | 32,99A",
+            "A0.5L KEG TYSKIE 1 x20,99 | 20,99A",
+            "Bauernbrot | 3,00 B",
+            "SPRZEDAZ OPODATKOWANA A | 53,98",
+            "SPRZEDAZ OPODATKOWANA B | 112,98",
+            "PTU A 23% | 10,09",
+            "PTU B 8% | 8,37",
+            "SUMA PTU | 18,46",
+            "SUMA PLN | 166,96",
+        ))
+        assertEquals(listOf("PATELNIA TRADYCYJNA", "BARSZCZ KUBEK", "PLACEK GULASZ", "GRZANIEC..", "0.5L KEG TYSKIE", "Bauernbrot"), r.items.map { it.name })
+        assertTrue(r.items.all { it.quantity == 1 })
+        assertEquals(SumCheck.OK, r.sumCheck)
+        assertEquals(1846L, r.taxCents)
+        assertEquals("Restauracja Zapiecek", r.merchant)
+    }
 }
