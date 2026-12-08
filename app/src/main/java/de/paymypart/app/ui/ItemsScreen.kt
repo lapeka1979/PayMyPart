@@ -83,9 +83,7 @@ fun ItemsScreen(state: UiState, vm: MainViewModel) {
                 AppCard {
                     TotalLine("Summe Positionen", Money.format(sum))
                     r.fees.serviceFor(sum).takeIf { it != 0L }?.let { TotalLine("Service", Money.format(it)) }
-                    r.fees.taxFor(sum + r.fees.serviceFor(sum) - r.fees.discountCents).takeIf { it != 0L }?.let {
-                        TotalLine(if (r.fees.taxIncluded) "MwSt. (enthalten)" else "MwSt. (obendrauf)", Money.format(it))
-                    }
+                    if (r.fees.taxCents != 0L) TotalLine(if (r.fees.taxIncluded) "MwSt. (enthalten)" else "MwSt. (obendrauf)", Money.format(r.fees.taxCents))
                     if (r.fees.tipCents != 0L) TotalLine("Trinkgeld", Money.format(r.fees.tipCents))
                     Row(Modifier.fillMaxWidth().clickable { editTotal = true }, verticalAlignment = Alignment.CenterVertically) {
                         Text("Summe laut Bon", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))

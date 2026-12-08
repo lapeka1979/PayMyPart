@@ -58,7 +58,6 @@ class BillStore(context: Context) {
         put("fees", JSONObject().put("service", f.serviceCents).put("servicePercent", f.servicePercent ?: -1.0).put("serviceMode", f.serviceMode.name)
             .put("serviceAsPercent", f.serviceAsPercent)
             .put("tax", f.taxCents).put("taxRate", f.taxRatePercent ?: -1.0).put("taxIncluded", f.taxIncluded)
-            .put("taxAsPercent", f.taxAsPercent)
             .put("tipPercent", f.tipPercent).put("tip", f.tipCents).put("tipMode", f.tipMode.name).put("discount", f.discountCents))
     }
 
@@ -77,7 +76,6 @@ class BillStore(context: Context) {
             serviceMode = FeeMode.valueOf(f.getString("serviceMode")),
             serviceAsPercent = f.optBoolean("serviceAsPercent", false), taxCents = f.getLong("tax"),
             taxRatePercent = f.getDouble("taxRate").takeIf { it >= 0 }, taxIncluded = f.getBoolean("taxIncluded"),
-            taxAsPercent = f.optBoolean("taxAsPercent", false),
             tipPercent = f.getDouble("tipPercent"), tipCents = f.getLong("tip"), tipMode = FeeMode.valueOf(f.getString("tipMode")),
             discountCents = f.getLong("discount"),
         )

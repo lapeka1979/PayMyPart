@@ -247,16 +247,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun reference(r: Receipt): Long {
         val f = r.fees
         val items = r.items.sumOf { it.priceCents }
-        val service = f.serviceFor(items)
-        return items + service + f.tipCents + (if (f.taxIncluded) 0 else f.taxFor(items + service - f.discountCents))
+        return items + f.serviceFor(items) + f.tipCents + (if (f.taxIncluded) 0 else f.taxCents)
     }
 
     private fun recheck(r: Receipt): SumCheck {
         val total = r.printedTotalCents ?: return SumCheck.UNKNOWN
         val items = r.items.sumOf { it.priceCents }
         val f = r.fees
+        val tax = if (f.taxIncluded) 0 else f.taxCents
         val service = f.serviceFor(items)
-        val tax = if (f.taxIncluded) 0 else f.taxFor(items + service - f.discountCents)
         val ok = listOf(items + service + f.tipCents + tax, items + service + tax, items + tax).any { kotlin.math.abs(it - total) <= 1 }
         return if (ok) SumCheck.OK else SumCheck.MISMATCH
     }

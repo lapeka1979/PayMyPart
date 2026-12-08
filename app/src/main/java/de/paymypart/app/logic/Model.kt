@@ -36,8 +36,6 @@ data class Fees(
     val taxRatePercent: Double? = null,
     /** true: Steuer steckt schon in den Preisen (Deutschland). false: kommt obendrauf (z. B. USA). */
     val taxIncluded: Boolean = true,
-    /** true: MwSt. wird als [taxRatePercent] Prozent berechnet statt als fester Betrag vom Bon. */
-    val taxAsPercent: Boolean = false,
     /** Trinkgeld in Prozent der Rechnung plus fester Betrag. */
     val tipPercent: Double = 0.0,
     val tipCents: Long = 0,
@@ -48,16 +46,6 @@ data class Fees(
     /** Servicegebühr in Cent; bei Prozent-Angabe aus der Summe der Positionen [itemsCents] berechnet. */
     fun serviceFor(itemsCents: Long): Long =
         if (serviceAsPercent && servicePercent != null) Math.round(itemsCents * servicePercent / 100.0) else serviceCents
-
-    /**
-     * MwSt. in Cent. Bei Prozent-Angabe aus [baseCents] (Positionen + Service − Rabatt) berechnet:
-     * obendrauf = Basis × Satz, enthalten = der in der Basis steckende Anteil.
-     */
-    fun taxFor(baseCents: Long): Long {
-        val rate = taxRatePercent
-        if (!taxAsPercent || rate == null) return taxCents
-        return if (taxIncluded) Math.round(baseCents * rate / (100.0 + rate)) else Math.round(baseCents * rate / 100.0)
-    }
 }
 
 /** Ein Bon mit allem, was zur Abrechnung gehört. */
