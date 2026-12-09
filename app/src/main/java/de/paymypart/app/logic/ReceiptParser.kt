@@ -306,7 +306,7 @@ object ReceiptParser {
         // Apotheke: "Bez recepty 6,99" wiederholt nur den Preis der Position darüber
         "bez recepty", "na recepte", "pelnoplatny", "refundacja")
     private val subtotalWords = listOf("zwischensumme", "zwsumme", "subtotal", "sub total", "ara toplam", "aratoplam", "zw summe", "suma czesciowa", "sprzedaz opod", "sprzedaz zwol", "sprzedaz opodatkowana", "sp op")
-    private val totalWords = listOf("summe", "gesamt", "total", "zu zahlen", "zuzahlen", "endbetrag", "toplam", "razem", "suma", "importe", "totale", "amount due", "balance due", "do zaplaty", "zu zahlen")
+    private val totalWords = listOf("summe", "gesamt", "total", "zu zahlen", "zuzahlen", "endbetrag", "toplam", "razem", "suma", "importe", "totale", "amount due", "balance due", "do zaplaty", "zaplaty", "zu zahlen")
     private val serviceWords = listOf("service", "bedienung", "servis", "serwis", "coperto", "servizio", "gedeck")
     private val tipWords = listOf("trinkgeld", "gratuity", "bahsis", "napiwek", "mancia")
     private val tipShort = setOf("tip")
@@ -329,14 +329,41 @@ object ReceiptParser {
             .replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
             .replace("ş", "s").replace("ı", "i").replace("ğ", "g").replace("ç", "c")
             .replace("ł", "l")
-        val noAccents = Normalizer.normalize(lower, Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
+        // Ziffern statt Buchstaben in Wörtern ("0PO0ATKONANA" = "OPODATKOWANA"): nur, wo das Wort Buchstaben hat
+        val fixed = lower.replace(Regex("[a-z0-9]*[a-z][a-z0-9]*")) { m ->
+            m.value.replace('0', 'o').replace('1', 'l').replace('5', 's').replace('8', 'b')
+        }
+        val noAccents = Normalizer.normalize(fixed, Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
         return noAccents.replace(Regex("[^a-z]+"), " ").trim()
     }
 
     private fun Row.letters(): String = normalize(tokens.filter { it.amount == null }.joinToString(" ") { it.text })
 
+    /** Wörter, deren Anfang beim Zuschneiden des Fotos abgeschnitten sein kann ("UMA PLN" statt "SUMA PLN"). */
+    private val cutKeywords = listOf("suma", "summe", "opust", "opusty", "sprzedaz", "opodatkowana", "opakowania", "kaucja", "razem",
+        "gotowka", "reszta", "rozliczenie", "rabatt", "gesamt", "total", "zwischensumme", "serwis", "service", "napiwek", "paragon",
+        "pfand", "zaplaty", "trinkgeld", "bedienung")
+
+    /** Ergänzt ein am linken Rand abgeschnittenes erstes Wort zum passenden Schlüsselwort. */
+    private fun repairCut(n: String, hasPercent: Boolean): String {
+        val words = n.split(" ")
+        val w = words.first()
+        if (w in taxShort || w in ignoreShort || w in paymentShort || w in tipShort || w in cutKeywords) return n
+        val k = when {
+            w == "tu" && hasPercent -> "ptu" // "PTU A 23%" ohne P
+            w.length < 3 -> null
+            else -> cutKeywords.filter { it.length - w.length in 1..2 && it.endsWith(w) }.minByOrNull { it.length }
+        } ?: return n
+        return (listOf(k) + words.drop(1)).joinToString(" ")
+    }
+
+    private fun isSalesPerTaxGroup(row: Row): Boolean {
+        val n = repairCut(row.letters(), row.percent != null)
+        return n.contains("sprzedaz") || n.split(" ").any { it.length >= 6 && textSimilarity(it, "opodatkowana") >= 0.7 }
+    }
+
     private fun classify(row: Row): Kind {
-        val n = row.letters()
+        val n = repairCut(row.letters(), row.percent != null)
         if (n.isEmpty()) return Kind.NONE
         val words = n.split(" ").toSet()
         fun has(list: List<String>) = list.any { n.contains(it) }
@@ -383,6 +410,7 @@ object ReceiptParser {
         var merchant = ""
         val totals = mutableListOf<Long>()
         var subtotal: Long? = null
+        var salesSum = 0L // "SPRZEDAŻ OPODATKOWANA A/B/C": Umsatz je Steuergruppe, zusammen = Zwischensumme
         var service = 0L
         var servicePercent: Double? = null
         var tip = 0L
@@ -399,7 +427,12 @@ object ReceiptParser {
             val priceCents = price?.amount
             when (kind) {
                 Kind.IGNORE -> { pendingName = null; return@forEachIndexed }
-                Kind.SUBTOTAL -> { if (priceCents != null) subtotal = priceCents; section = 2 }
+                Kind.SUBTOTAL -> {
+                    if (priceCents != null) {
+                        if (isSalesPerTaxGroup(row)) { salesSum += priceCents; subtotal = salesSum } else subtotal = priceCents
+                    }
+                    section = 2
+                }
                 Kind.TOTAL -> {
                     val a = priceCents ?: row.amounts.lastOrNull()?.amount
                     if (a != null && section != 3) totals += a

@@ -407,4 +407,64 @@ class ReceiptParserTest {
         assertEquals(731L, r.taxCents)
         assertEquals(SumCheck.OK, r.sumCheck)
     }
+
+    private val zabka0912 = listOf(
+        "Sklep Żabka Z9164",
+        "NIP 1132911733 nr:304873",
+        "PARAGON FISKALNY",
+        "NAPOJ COCA 850ml-A 1szt. x8,99 | 8,99A",
+        "BUL PSZEN xxl 85g-C 7szt. x0,99 | 6,93C",
+        "OPUST BUL PSZEN xxl 85g-C | -1,20C",
+        "KAJZERKA PREM XXL 75g ODP-C 10szt. x0,79 | 7,90C",
+        "OPUST KAJZERKA PREM XXL 75g 0-C | -1,92C",
+        "OPUSTY ŁĄCZNIE | -3,12",
+        "SPRZEDAŻ OPODATKOWANA A | 8,99",
+        "SPRZEDAŻ OPODATKOWANA C | 11,71",
+        "PTU A 23% | 1,68",
+        "PTU C 5% | 0,56",
+        "SUMA PTU | 2,24",
+        "SUMA PLN | 20,70",
+        "OPAKOWANIA ZWROTNE WYDANIA",
+        "KAUCJA ZA BUT. PLASTIKOWA 1 x0,50 | 0,50",
+        "OPAKOWANIA ZWROTNE SUMA | 0,50",
+        "DO ZAPŁATY | 21,20 PLN",
+        "ROZLICZENIE PŁATNOŚCI",
+        "GOTÓWKA | 50,00 PLN",
+        "RESZTA GOTÓWKA | 28,80 PLN",
+    )
+
+    private fun checkZabka0912(r: ParsedReceipt) {
+        assertEquals(listOf(899L, 573L, 598L, 50L), r.items.map { it.priceCents })
+        assertEquals(2120L, r.totalCents)
+        assertEquals(224L, r.taxCents)
+        assertEquals(SumCheck.OK, r.sumCheck)
+    }
+
+    @Test
+    fun zabkaZweiSteuergruppen() {
+        // Zwei Zeilen "SPRZEDAŻ OPODATKOWANA": zusammen 20,70, nicht nur die letzte (11,71)
+        val r = ReceiptParser.parseLines(zabka0912)
+        checkZabka0912(r)
+        assertEquals(2070L, r.subtotalCents)
+    }
+
+    @Test
+    fun zabkaLinkerRandAbgeschnitten() {
+        // Foto zu knapp zugeschnitten: die ersten Buchstaben fehlen, 0 statt O
+        val cut = zabka0912.map { line ->
+            when {
+                line.startsWith("OPUSTY") -> line.removePrefix("O")
+                line.startsWith("OPUST") -> line.removePrefix("O")
+                line.startsWith("SPRZEDAŻ") -> line.removePrefix("S").replace("OPODATKOWANA", "0PO0ATKONANA")
+                line.startsWith("PTU") -> line.removePrefix("P")
+                line.startsWith("SUMA") -> line.removePrefix("S")
+                line.startsWith("OPAKOWANIA") -> line.removePrefix("OP")
+                line.startsWith("ROZLICZENIE") || line.startsWith("RESZTA") -> line.removePrefix("R")
+                line.startsWith("GOTÓWKA") -> line.removePrefix("G")
+                line.startsWith("DO ZAP") -> line.removePrefix("D")
+                else -> line
+            }
+        }
+        checkZabka0912(ReceiptParser.parseLines(cut))
+    }
 }
